@@ -1,0 +1,5248 @@
+{
+  "catalog_version": "1.0.0",
+  "layers": [
+    {
+      "id": "input_image",
+      "name": "Image Input",
+      "category": "input",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Identity",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Image",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "channels",
+          "label": "Channels",
+          "type": "int",
+          "default": 3,
+          "affects_shape": true,
+          "doc": "Input image channels (1=gray, 3=RGB)",
+          "min": 1,
+          "max": 64
+        },
+        {
+          "name": "height",
+          "label": "Height",
+          "type": "int",
+          "default": 224,
+          "affects_shape": true,
+          "doc": "Input height in pixels",
+          "min": 1,
+          "max": 4096
+        },
+        {
+          "name": "width",
+          "label": "Width",
+          "type": "int",
+          "default": 224,
+          "affects_shape": true,
+          "doc": "Input width in pixels",
+          "min": 1,
+          "max": 4096
+        },
+        {
+          "name": "batch_symbol",
+          "label": "Batch Symbol",
+          "type": "string",
+          "default": "B",
+          "affects_shape": true,
+          "doc": "Symbolic batch dimension"
+        }
+      ],
+      "rule": {
+        "kind": "input_source",
+        "config": {
+          "layout": "NCHW"
+        }
+      },
+      "docs": {
+        "summary": "Canonical NCHW image tensor source locked by Dataset Profile/Draft.",
+        "formula": "(B, C, H, W)"
+      },
+      "derivation_template": "Input Image -> ({batch_symbol}, {channels}, {height}, {width}) [NCHW]"
+    },
+    {
+      "id": "input_sequence",
+      "name": "Sequence Input",
+      "category": "input",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Identity",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Tokens",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "seq_len",
+          "label": "Seq Length",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Nominal or max sequence length T",
+          "min": 1,
+          "max": 32768
+        },
+        {
+          "name": "embed_dim",
+          "label": "Feature Dim",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Token IDs (1) or pre-embedded dim D",
+          "min": 1,
+          "max": 8192
+        },
+        {
+          "name": "is_token_ids",
+          "label": "Token IDs",
+          "type": "bool",
+          "default": true,
+          "affects_shape": true,
+          "doc": "Emits integer token indices (B, T) when true"
+        },
+        {
+          "name": "batch_symbol",
+          "label": "Batch Symbol",
+          "type": "string",
+          "default": "B",
+          "affects_shape": true,
+          "doc": "Symbolic batch dimension"
+        }
+      ],
+      "rule": {
+        "kind": "input_source",
+        "config": {
+          "layout": "BTD"
+        }
+      },
+      "docs": {
+        "summary": "Canonical BTD sequence input for NLP/Transformer models.",
+        "formula": "(B, T) or (B, T, D)"
+      },
+      "derivation_template": "Input Sequence -> ({batch_symbol}, {seq_len}, {embed_dim}) [BTD]"
+    },
+    {
+      "id": "input_tabular",
+      "name": "Tabular Input",
+      "category": "input",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "tabular"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Identity",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Features",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Features",
+          "type": "int",
+          "default": 32,
+          "affects_shape": true,
+          "doc": "Number of tabular feature columns",
+          "min": 1,
+          "max": 65536
+        },
+        {
+          "name": "batch_symbol",
+          "label": "Batch Symbol",
+          "type": "string",
+          "default": "B",
+          "affects_shape": true,
+          "doc": "Symbolic batch dimension"
+        }
+      ],
+      "rule": {
+        "kind": "input_source",
+        "config": {
+          "layout": "BD"
+        }
+      },
+      "docs": {
+        "summary": "Canonical BD feature vector input for tabular workloads.",
+        "formula": "(B, D)"
+      },
+      "derivation_template": "Input Tabular -> ({batch_symbol}, {num_features}) [BD]"
+    },
+    {
+      "id": "input_audio",
+      "name": "Audio Input",
+      "category": "input",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Identity",
+      "ports": {
+        "inputs": [],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Waveform",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "channels",
+          "label": "Channels",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Audio channels (mono=1, stereo=2)",
+          "min": 1,
+          "max": 16
+        },
+        {
+          "name": "length",
+          "label": "Samples",
+          "type": "int",
+          "default": 16000,
+          "affects_shape": true,
+          "doc": "Sample count L",
+          "min": 1,
+          "max": 1000000
+        },
+        {
+          "name": "batch_symbol",
+          "label": "Batch Symbol",
+          "type": "string",
+          "default": "B",
+          "affects_shape": true,
+          "doc": "Symbolic batch dimension"
+        }
+      ],
+      "rule": {
+        "kind": "input_source",
+        "config": {
+          "layout": "BCL"
+        }
+      },
+      "docs": {
+        "summary": "Canonical BCL waveform/spectrogram source (full training in P8).",
+        "formula": "(B, C, L)"
+      },
+      "derivation_template": "Input Audio -> ({batch_symbol}, {channels}, {length}) [BCL]"
+    },
+    {
+      "id": "conv2d",
+      "name": "Conv2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Conv2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 3,
+          "affects_shape": true,
+          "doc": "Input channels (derived from upstream)",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "out_channels",
+          "label": "Out Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Number of output feature maps",
+          "min": 1,
+          "max": 16384
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            3,
+            3
+          ],
+          "affects_shape": true,
+          "doc": "Convolution kernel [kH, kW]",
+          "min": 1,
+          "max": 31
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Convolution stride [sH, sW]",
+          "min": 1,
+          "max": 16
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Zero padding [pH, pW]",
+          "min": 0,
+          "max": 32
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Kernel spacing [dH, dW]",
+          "min": 1,
+          "max": 8
+        },
+        {
+          "name": "groups",
+          "label": "Groups",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Blocked connections from input to output channels",
+          "min": 1
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Add learnable bias"
+        }
+      ],
+      "rule": {
+        "kind": "conv2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "2D spatial convolution over NCHW feature maps.",
+        "formula": "H' = floor((H + 2p - d(k - 1) - 1) / s) + 1",
+        "tip": "With k=3, d=1, s=1, p=1 preserves H and W."
+      },
+      "derivation_template": "Conv2d(k={kernel_size}, s={stride}, p={padding}, d={dilation}): ({C_in},{H_in},{W_in}) -> ({out_channels},{H_out},{W_out})"
+    },
+    {
+      "id": "conv_transpose2d",
+      "name": "ConvTranspose2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ConvTranspose2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Input channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "out_channels",
+          "label": "Out Channels",
+          "type": "int",
+          "default": 32,
+          "affects_shape": true,
+          "doc": "Output channels",
+          "min": 1
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Kernel size",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Upsampling stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            0,
+            0
+          ],
+          "affects_shape": true,
+          "doc": "Input padding",
+          "min": 0
+        },
+        {
+          "name": "output_padding",
+          "label": "Out Padding",
+          "type": "int_pair",
+          "default": [
+            0,
+            0
+          ],
+          "affects_shape": true,
+          "doc": "Additional size added to output",
+          "min": 0
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Dilation",
+          "min": 1
+        },
+        {
+          "name": "groups",
+          "label": "Groups",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Groups",
+          "min": 1
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Learnable bias"
+        }
+      ],
+      "rule": {
+        "kind": "conv_transpose2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Learnable 2D transposed convolution for spatial upsampling.",
+        "formula": "H' = (H - 1)s - 2p + d(k - 1) + o + 1"
+      },
+      "derivation_template": "ConvTranspose2d(k={kernel_size}, s={stride}, p={padding}, o={output_padding}): ({H_in},{W_in}) -> ({H_out},{W_out})"
+    },
+    {
+      "id": "depthwise_conv2d",
+      "name": "Depthwise Conv2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Conv2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "channels",
+          "label": "Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Channels (groups = channels)",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "depth_multiplier",
+          "label": "Multiplier",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Channel multiplier per input channel",
+          "min": 1,
+          "max": 8
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            3,
+            3
+          ],
+          "affects_shape": true,
+          "doc": "Kernel [kH, kW]",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Stride [sH, sW]",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Padding [pH, pW]",
+          "min": 0
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Add bias"
+        }
+      ],
+      "rule": {
+        "kind": "depthwise_conv2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Per-channel spatial filtering (groups = in_channels) for efficient mobile backbones.",
+        "formula": "C' = C * multiplier; H' = floor((H + 2p - k)/s) + 1"
+      },
+      "derivation_template": "DepthwiseConv2d(C={channels}, mult={depth_multiplier}, k={kernel_size}) -> ({C_out},{H_out},{W_out})"
+    },
+    {
+      "id": "separable_conv2d",
+      "name": "Separable Conv2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSeparableConv2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Input channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "out_channels",
+          "label": "Out Channels",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Pointwise output channels",
+          "min": 1
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            3,
+            3
+          ],
+          "affects_shape": true,
+          "doc": "Depthwise kernel",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Depthwise stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Depthwise padding",
+          "min": 0
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Bias on pointwise conv"
+        }
+      ],
+      "rule": {
+        "kind": "conv2d",
+        "config": {
+          "separable": true
+        }
+      },
+      "docs": {
+        "summary": "Depthwise spatial conv followed by 1x1 pointwise channel projection.",
+        "formula": "Params = C_in * k^2 + C_in * C_out"
+      },
+      "derivation_template": "SeparableConv2d(k={kernel_size}, s={stride}) -> ({out_channels},{H_out},{W_out})"
+    },
+    {
+      "id": "conv1d",
+      "name": "Conv1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Conv1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Input channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "out_channels",
+          "label": "Out Channels",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Output channels",
+          "min": 1
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int",
+          "default": 3,
+          "affects_shape": true,
+          "doc": "1D kernel size",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "1D stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "1D zero padding",
+          "min": 0
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Dilation",
+          "min": 1
+        },
+        {
+          "name": "groups",
+          "label": "Groups",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Groups",
+          "min": 1
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Bias"
+        }
+      ],
+      "rule": {
+        "kind": "conv1d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "1D convolution over (B, C, L) temporal or audio tensors.",
+        "formula": "L' = floor((L + 2p - d(k-1) - 1)/s) + 1"
+      },
+      "derivation_template": "Conv1d(k={kernel_size}, s={stride}, p={padding}): ({C_in},{L_in}) -> ({out_channels},{L_out})"
+    },
+    {
+      "id": "conv_transpose1d",
+      "name": "ConvTranspose1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ConvTranspose1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Input channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "out_channels",
+          "label": "Out Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Output channels",
+          "min": 1
+        },
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int",
+          "default": 4,
+          "affects_shape": true,
+          "doc": "Kernel size",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Padding",
+          "min": 0
+        },
+        {
+          "name": "output_padding",
+          "label": "Out Padding",
+          "type": "int",
+          "default": 0,
+          "affects_shape": true,
+          "doc": "Output padding",
+          "min": 0
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Dilation",
+          "min": 1
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Bias"
+        }
+      ],
+      "rule": {
+        "kind": "conv_transpose1d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "1D transposed convolution for temporal/audio upsampling.",
+        "formula": "L' = (L - 1)s - 2p + d(k - 1) + o + 1"
+      },
+      "derivation_template": "ConvTranspose1d(k={kernel_size}, s={stride}) -> ({out_channels},{L_out})"
+    },
+    {
+      "id": "max_pool2d",
+      "name": "MaxPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.MaxPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Window size",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Window stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            0,
+            0
+          ],
+          "affects_shape": true,
+          "doc": "Padding",
+          "min": 0
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Dilation",
+          "min": 1
+        },
+        {
+          "name": "ceil_mode",
+          "label": "Ceil Mode",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Use ceil instead of floor for output shape"
+        }
+      ],
+      "rule": {
+        "kind": "pool2d",
+        "config": {
+          "mode": "max"
+        }
+      },
+      "docs": {
+        "summary": "2D spatial max pooling preserving channel count.",
+        "formula": "H' = floor/ceil((H + 2p - d(k - 1) - 1)/s) + 1"
+      },
+      "derivation_template": "MaxPool2d(k={kernel_size}, s={stride}): ({C_in},{H_in},{W_in}) -> ({C_out},{H_out},{W_out})"
+    },
+    {
+      "id": "avg_pool2d",
+      "name": "AvgPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AvgPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Window size",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int_pair",
+          "default": [
+            2,
+            2
+          ],
+          "affects_shape": true,
+          "doc": "Stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int_pair",
+          "default": [
+            0,
+            0
+          ],
+          "affects_shape": true,
+          "doc": "Padding",
+          "min": 0
+        },
+        {
+          "name": "ceil_mode",
+          "label": "Ceil Mode",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Use ceil instead of floor"
+        }
+      ],
+      "rule": {
+        "kind": "pool2d",
+        "config": {
+          "mode": "avg"
+        }
+      },
+      "docs": {
+        "summary": "2D spatial average pooling preserving channel count.",
+        "formula": "H' = floor/ceil((H + 2p - k)/s) + 1"
+      },
+      "derivation_template": "AvgPool2d(k={kernel_size}, s={stride}) -> ({C_out},{H_out},{W_out})"
+    },
+    {
+      "id": "adaptive_avg_pool2d",
+      "name": "AdaptiveAvgPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveAvgPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "output_size",
+          "label": "Output Size",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Target spatial [H, W]",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "adaptive_pool2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Adaptive average pooling to fixed spatial dimensions independent of input H, W.",
+        "formula": "(B, C, H, W) -> (B, C, H_out, W_out)"
+      },
+      "derivation_template": "AdaptiveAvgPool2d -> ({C_in}, {output_size})"
+    },
+    {
+      "id": "adaptive_max_pool2d",
+      "name": "AdaptiveMaxPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveMaxPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "output_size",
+          "label": "Output Size",
+          "type": "int_pair",
+          "default": [
+            1,
+            1
+          ],
+          "affects_shape": true,
+          "doc": "Target spatial [H, W]",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "adaptive_pool2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Adaptive max pooling to fixed spatial dimensions.",
+        "formula": "(B, C, H, W) -> (B, C, H_out, W_out)"
+      },
+      "derivation_template": "AdaptiveMaxPool2d -> ({C_in}, {output_size})"
+    },
+    {
+      "id": "global_avg_pool2d",
+      "name": "GlobalAvgPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabGlobalAvgPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "flatten_out",
+          "label": "Flatten Vector",
+          "type": "bool",
+          "default": true,
+          "affects_shape": true,
+          "doc": "Emit (B, C) vector instead of (B, C, 1, 1)"
+        }
+      ],
+      "rule": {
+        "kind": "global_avg_pool2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Averages each feature map across H and W into a channel vector.",
+        "formula": "(B, C, H, W) -> (B, C)"
+      },
+      "derivation_template": "GlobalAvgPool2d: ({C_in},{H_in},{W_in}) -> {out_shape}"
+    },
+    {
+      "id": "max_pool1d",
+      "name": "MaxPool1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.MaxPool1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Pool kernel",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Pool stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 0,
+          "affects_shape": true,
+          "doc": "Padding",
+          "min": 0
+        },
+        {
+          "name": "dilation",
+          "label": "Dilation",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Dilation",
+          "min": 1
+        },
+        {
+          "name": "ceil_mode",
+          "label": "Ceil Mode",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Ceil mode"
+        }
+      ],
+      "rule": {
+        "kind": "pool1d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "1D max pooling over temporal/audio sequences.",
+        "formula": "L' = floor((L + 2p - d(k-1) - 1)/s) + 1"
+      },
+      "derivation_template": "MaxPool1d(k={kernel_size}, s={stride}) -> ({C_in}, {L_out})"
+    },
+    {
+      "id": "avg_pool1d",
+      "name": "AvgPool1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AvgPool1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "kernel_size",
+          "label": "Kernel",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Pool kernel",
+          "min": 1
+        },
+        {
+          "name": "stride",
+          "label": "Stride",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Pool stride",
+          "min": 1
+        },
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 0,
+          "affects_shape": true,
+          "doc": "Padding",
+          "min": 0
+        },
+        {
+          "name": "ceil_mode",
+          "label": "Ceil Mode",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Ceil mode"
+        }
+      ],
+      "rule": {
+        "kind": "pool1d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "1D average pooling over temporal/audio sequences.",
+        "formula": "L' = floor((L + 2p - k)/s) + 1"
+      },
+      "derivation_template": "AvgPool1d(k={kernel_size}, s={stride}) -> ({C_in}, {L_out})"
+    },
+    {
+      "id": "batch_norm2d",
+      "name": "BatchNorm2d",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.BatchNorm2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Num Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Channel dimension C (must match input)",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.00001,
+          "affects_shape": false,
+          "doc": "Numerical stability constant"
+        },
+        {
+          "name": "momentum",
+          "label": "Momentum",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Running mean/var momentum"
+        },
+        {
+          "name": "affine",
+          "label": "Affine",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Learnable scale & shift"
+        }
+      ],
+      "rule": {
+        "kind": "norm_channels",
+        "config": {
+          "rank": 4,
+          "param": "num_features"
+        }
+      },
+      "docs": {
+        "summary": "Batch normalization over 4D NCHW spatial tensors.",
+        "formula": "y = gamma * (x - mu) / sqrt(var + eps) + beta"
+      },
+      "derivation_template": "BatchNorm2d(C={num_features}): checks C == {num_features} -> {out_shape}"
+    },
+    {
+      "id": "batch_norm1d",
+      "name": "BatchNorm1d",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.BatchNorm1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BD",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Num Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Feature or channel dimension",
+          "min": 1,
+          "derived_from": "in.C_or_D"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.00001,
+          "affects_shape": false,
+          "doc": "Numerical stability"
+        },
+        {
+          "name": "momentum",
+          "label": "Momentum",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Running stats momentum"
+        }
+      ],
+      "rule": {
+        "kind": "norm_channels",
+        "config": {
+          "rank": [
+            2,
+            3
+          ],
+          "param": "num_features"
+        }
+      },
+      "docs": {
+        "summary": "Batch normalization over 2D (B,D) or 3D (B,C,L) tensors.",
+        "formula": "(B, C, ...) -> (B, C, ...)"
+      },
+      "derivation_template": "BatchNorm1d(num_features={num_features}) -> {out_shape}"
+    },
+    {
+      "id": "layer_norm",
+      "name": "LayerNorm",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.LayerNorm",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "normalized_shape",
+          "label": "Normalized Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Size of last axis to normalize",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.00001,
+          "affects_shape": false,
+          "doc": "Stability epsilon"
+        },
+        {
+          "name": "elementwise_affine",
+          "label": "Affine",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Learnable per-element affine"
+        }
+      ],
+      "rule": {
+        "kind": "norm_last_dim",
+        "config": {
+          "param": "normalized_shape"
+        }
+      },
+      "docs": {
+        "summary": "Normalizes across the last dimension (standard in Transformers & MLPs).",
+        "formula": "Last axis == normalized_shape"
+      },
+      "derivation_template": "LayerNorm(D={normalized_shape}): validates last dim == {normalized_shape} -> {out_shape}"
+    },
+    {
+      "id": "rms_norm",
+      "name": "RMSNorm",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "tabular",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.RMSNorm",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "normalized_shape",
+          "label": "Normalized Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Last axis dimension",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.000001,
+          "affects_shape": false,
+          "doc": "Stability epsilon"
+        }
+      ],
+      "rule": {
+        "kind": "norm_last_dim",
+        "config": {
+          "param": "normalized_shape"
+        }
+      },
+      "docs": {
+        "summary": "Root-mean-square layer normalization without mean centering.",
+        "formula": "y = x / rms(x) * weight"
+      },
+      "derivation_template": "RMSNorm(D={normalized_shape}) -> {out_shape}"
+    },
+    {
+      "id": "group_norm",
+      "name": "GroupNorm",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.GroupNorm",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_groups",
+          "label": "Groups",
+          "type": "int",
+          "default": 8,
+          "affects_shape": true,
+          "doc": "Number of channel groups (must divide num_channels)",
+          "min": 1
+        },
+        {
+          "name": "num_channels",
+          "label": "Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Number of channels C",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.00001,
+          "affects_shape": false,
+          "doc": "Stability epsilon"
+        }
+      ],
+      "rule": {
+        "kind": "group_norm",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Divides channels into groups and normalizes within each group.",
+        "formula": "C % num_groups == 0"
+      },
+      "derivation_template": "GroupNorm(G={num_groups}, C={num_channels}): checks C % G == 0 -> {out_shape}"
+    },
+    {
+      "id": "instance_norm2d",
+      "name": "InstanceNorm2d",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.InstanceNorm2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Num Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Channel dimension C",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "eps",
+          "label": "Epsilon",
+          "type": "float",
+          "default": 0.00001,
+          "affects_shape": false,
+          "doc": "Stability epsilon"
+        },
+        {
+          "name": "affine",
+          "label": "Affine",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Learnable affine parameters"
+        }
+      ],
+      "rule": {
+        "kind": "norm_channels",
+        "config": {
+          "rank": 4,
+          "param": "num_features"
+        }
+      },
+      "docs": {
+        "summary": "Normalizes each channel per sample independently across H and W.",
+        "formula": "(B, C, H, W) -> (B, C, H, W)"
+      },
+      "derivation_template": "InstanceNorm2d(C={num_features}) -> {out_shape}"
+    },
+    {
+      "id": "relu",
+      "name": "ReLU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ReLU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Compute in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "relu"
+        }
+      },
+      "docs": {
+        "summary": "Rectified Linear Unit",
+        "formula": "max(0, x)"
+      },
+      "derivation_template": "ReLU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "gelu",
+      "name": "GELU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.GELU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "approximate",
+          "label": "Approximate",
+          "type": "enum",
+          "default": "none",
+          "affects_shape": false,
+          "doc": "tanh approximation",
+          "choices": [
+            "none",
+            "tanh"
+          ]
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "gelu"
+        }
+      },
+      "docs": {
+        "summary": "Gaussian Error Linear Unit (Transformer standard)",
+        "formula": "x * Phi(x)"
+      },
+      "derivation_template": "GELU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "silu",
+      "name": "SiLU / Swish",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.SiLU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "silu"
+        }
+      },
+      "docs": {
+        "summary": "Sigmoid Linear Unit",
+        "formula": "x * sigmoid(x)"
+      },
+      "derivation_template": "SiLU / Swish: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "leaky_relu",
+      "name": "LeakyReLU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.LeakyReLU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "negative_slope",
+          "label": "Slope",
+          "type": "float",
+          "default": 0.01,
+          "affects_shape": false,
+          "doc": "Slope for negative inputs"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "leaky_relu"
+        }
+      },
+      "docs": {
+        "summary": "Leaky ReLU with negative slope",
+        "formula": "max(alpha*x, x)"
+      },
+      "derivation_template": "LeakyReLU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "elu",
+      "name": "ELU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ELU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "alpha",
+          "label": "Alpha",
+          "type": "float",
+          "default": 1,
+          "affects_shape": false,
+          "doc": "ELU alpha"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "elu"
+        }
+      },
+      "docs": {
+        "summary": "Exponential Linear Unit",
+        "formula": "x if x>0 else alpha*(exp(x)-1)"
+      },
+      "derivation_template": "ELU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "tanh",
+      "name": "Tanh",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Tanh",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "tanh"
+        }
+      },
+      "docs": {
+        "summary": "Hyperbolic tangent activation",
+        "formula": "tanh(x)"
+      },
+      "derivation_template": "Tanh: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "sigmoid",
+      "name": "Sigmoid",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Sigmoid",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "sigmoid"
+        }
+      },
+      "docs": {
+        "summary": "Logistic sigmoid activation",
+        "formula": "1 / (1 + exp(-x))"
+      },
+      "derivation_template": "Sigmoid: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "mish",
+      "name": "Mish",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Mish",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "mish"
+        }
+      },
+      "docs": {
+        "summary": "Self-regularized non-monotonic activation",
+        "formula": "x * tanh(softplus(x))"
+      },
+      "derivation_template": "Mish: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "softmax",
+      "name": "Softmax",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Softmax",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Dim",
+          "type": "int",
+          "default": -1,
+          "affects_shape": false,
+          "doc": "Dimension along which Softmax is computed"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "softmax"
+        }
+      },
+      "docs": {
+        "summary": "Normalizes scores to probabilities along dim",
+        "formula": "exp(x_i) / sum_j exp(x_j)"
+      },
+      "derivation_template": "Softmax: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "log_softmax",
+      "name": "LogSoftmax",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.LogSoftmax",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Dim",
+          "type": "int",
+          "default": -1,
+          "affects_shape": false,
+          "doc": "Axis for LogSoftmax"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "log_softmax"
+        }
+      },
+      "docs": {
+        "summary": "Numerically stable log probabilities",
+        "formula": "log(softmax(x))"
+      },
+      "derivation_template": "LogSoftmax: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "multihead_attention",
+      "name": "MultiheadAttention",
+      "category": "attention",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabMultiheadAttention",
+      "ports": {
+        "inputs": [
+          {
+            "id": "query",
+            "name": "Query",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "key_value",
+            "name": "Key/Value",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": true
+          },
+          {
+            "id": "mask",
+            "name": "Mask",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Model embedding dimension D",
+          "min": 1,
+          "derived_from": "query.D"
+        },
+        {
+          "name": "num_heads",
+          "label": "Heads",
+          "type": "int",
+          "default": 8,
+          "affects_shape": true,
+          "doc": "Number of attention heads (must divide embed_dim)",
+          "min": 1
+        },
+        {
+          "name": "dropout",
+          "label": "Dropout",
+          "type": "float",
+          "default": 0,
+          "affects_shape": false,
+          "doc": "Attention dropout probability",
+          "min": 0,
+          "max": 0.9
+        },
+        {
+          "name": "causal",
+          "label": "Causal Mask",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Apply causal triangular mask"
+        }
+      ],
+      "rule": {
+        "kind": "attention",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Scaled dot-product multi-head attention over (B, T, D) sequences.",
+        "formula": "D % num_heads == 0; (B, T, D) -> (B, T, D)"
+      },
+      "derivation_template": "MHA(D={embed_dim}, h={num_heads}): head_dim={embed_dim}/{num_heads} -> {out_shape}"
+    },
+    {
+      "id": "self_attention",
+      "name": "Self-Attention Block",
+      "category": "attention",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSelfAttention",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "mask",
+            "name": "Mask",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Sequence width D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "num_heads",
+          "label": "Heads",
+          "type": "int",
+          "default": 8,
+          "affects_shape": true,
+          "doc": "Attention heads",
+          "min": 1
+        },
+        {
+          "name": "dropout",
+          "label": "Dropout",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Dropout"
+        }
+      ],
+      "rule": {
+        "kind": "attention",
+        "config": {
+          "self_only": true
+        }
+      },
+      "docs": {
+        "summary": "Single-input multi-head self-attention block.",
+        "formula": "Q=K=V=x; D % heads == 0"
+      },
+      "derivation_template": "SelfAttention(D={embed_dim}, h={num_heads}) -> {out_shape}"
+    },
+    {
+      "id": "cross_attention",
+      "name": "Cross-Attention",
+      "category": "attention",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabCrossAttention",
+      "ports": {
+        "inputs": [
+          {
+            "id": "query",
+            "name": "Query",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "key_value",
+            "name": "Key/Value",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "mask",
+            "name": "Mask",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Shared embedding width D",
+          "min": 1,
+          "derived_from": "query.D"
+        },
+        {
+          "name": "num_heads",
+          "label": "Heads",
+          "type": "int",
+          "default": 8,
+          "affects_shape": true,
+          "doc": "Heads",
+          "min": 1
+        },
+        {
+          "name": "dropout",
+          "label": "Dropout",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Dropout"
+        }
+      ],
+      "rule": {
+        "kind": "attention",
+        "config": {
+          "require_kv": true
+        }
+      },
+      "docs": {
+        "summary": "Cross-attention querying an auxiliary Key/Value sequence.",
+        "formula": "(B, T_q, D) x (B, T_kv, D) -> (B, T_q, D)"
+      },
+      "derivation_template": "CrossAttention(D={embed_dim}, h={num_heads}): T_q preserved -> {out_shape}"
+    },
+    {
+      "id": "flash_attention",
+      "name": "Scaled Dot-Product Attn",
+      "category": "attention",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSelfAttention",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "mask",
+            "name": "Mask",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Embedding dim D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "num_heads",
+          "label": "Heads",
+          "type": "int",
+          "default": 8,
+          "affects_shape": true,
+          "doc": "Heads",
+          "min": 1
+        },
+        {
+          "name": "is_causal",
+          "label": "Causal",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Causal masking"
+        }
+      ],
+      "rule": {
+        "kind": "attention",
+        "config": {
+          "self_only": true
+        }
+      },
+      "docs": {
+        "summary": "Memory-efficient PyTorch SDPA attention kernel.",
+        "formula": "(B, T, D) -> (B, T, D), D % heads == 0"
+      },
+      "derivation_template": "SDPA(D={embed_dim}, h={num_heads}) -> {out_shape}"
+    },
+    {
+      "id": "lstm",
+      "name": "LSTM",
+      "category": "recurrent",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "text",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabLSTM",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "input_size",
+          "label": "Input Size",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Input feature size D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "hidden_size",
+          "label": "Hidden Size",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Hidden state size",
+          "min": 1
+        },
+        {
+          "name": "num_layers",
+          "label": "Layers",
+          "type": "int",
+          "default": 1,
+          "affects_shape": false,
+          "doc": "Stacked LSTM layers",
+          "min": 1,
+          "max": 16
+        },
+        {
+          "name": "bidirectional",
+          "label": "Bidirectional",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Doubles output feature size"
+        },
+        {
+          "name": "dropout",
+          "label": "Dropout",
+          "type": "float",
+          "default": 0,
+          "affects_shape": false,
+          "doc": "Inter-layer dropout"
+        }
+      ],
+      "rule": {
+        "kind": "recurrent",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Long Short-Term Memory recurrent layer (full training workflow in P8).",
+        "formula": "D_out = hidden_size * (2 if bidirectional else 1)"
+      },
+      "derivation_template": "LSTM(in={input_size}, hid={hidden_size}, bi={bidirectional}) -> {out_shape}"
+    },
+    {
+      "id": "gru",
+      "name": "GRU",
+      "category": "recurrent",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "text",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabGRU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "input_size",
+          "label": "Input Size",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Input dim D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "hidden_size",
+          "label": "Hidden Size",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Hidden size",
+          "min": 1
+        },
+        {
+          "name": "num_layers",
+          "label": "Layers",
+          "type": "int",
+          "default": 1,
+          "affects_shape": false,
+          "doc": "Stacked layers",
+          "min": 1
+        },
+        {
+          "name": "bidirectional",
+          "label": "Bidirectional",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Bidirectional"
+        }
+      ],
+      "rule": {
+        "kind": "recurrent",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Gated Recurrent Unit sequence layer (full training workflow in P8).",
+        "formula": "D_out = hidden_size * (2 if bidirectional else 1)"
+      },
+      "derivation_template": "GRU(in={input_size}, hid={hidden_size}) -> {out_shape}"
+    },
+    {
+      "id": "rnn",
+      "name": "Elman RNN",
+      "category": "recurrent",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "text",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabRNN",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "input_size",
+          "label": "Input Size",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Input dim D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "hidden_size",
+          "label": "Hidden Size",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Hidden size",
+          "min": 1
+        },
+        {
+          "name": "bidirectional",
+          "label": "Bidirectional",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "Bidirectional"
+        }
+      ],
+      "rule": {
+        "kind": "recurrent",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Vanilla Elman RNN sequence layer (full training workflow in P8).",
+        "formula": "(B, T, D_in) -> (B, T, D_out)"
+      },
+      "derivation_template": "RNN(in={input_size}, hid={hidden_size}) -> {out_shape}"
+    },
+    {
+      "id": "linear",
+      "name": "Linear",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Linear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BD",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Last axis input size (derived from upstream)",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "out_features",
+          "label": "Out Features",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Output feature size",
+          "min": 1,
+          "max": 65536
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Add learnable bias vector"
+        }
+      ],
+      "rule": {
+        "kind": "linear",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Affine projection along the last tensor axis.",
+        "formula": "(..., in_features) -> (..., out_features)"
+      },
+      "derivation_template": "Linear({in_features} -> {out_features}): last axis projected -> {out_shape}"
+    },
+    {
+      "id": "bilinear",
+      "name": "Bilinear",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "tabular",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Bilinear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in1",
+            "name": "In 1",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          },
+          {
+            "id": "in2",
+            "name": "In 2",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in1_features",
+          "label": "In1 Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "First input dim",
+          "min": 1,
+          "derived_from": "in1.last"
+        },
+        {
+          "name": "in2_features",
+          "label": "In2 Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Second input dim",
+          "min": 1,
+          "derived_from": "in2.last"
+        },
+        {
+          "name": "out_features",
+          "label": "Out Features",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Output dim",
+          "min": 1
+        },
+        {
+          "name": "bias",
+          "label": "Bias",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Add bias"
+        }
+      ],
+      "rule": {
+        "kind": "bilinear",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Bilinear interaction between two feature vectors.",
+        "formula": "y = x1^T A x2 + b"
+      },
+      "derivation_template": "Bilinear({in1_features}, {in2_features} -> {out_features}) -> {out_shape}"
+    },
+    {
+      "id": "embedding",
+      "name": "Token Embedding",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Embedding",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Tokens",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Embeds",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_embeddings",
+          "label": "Vocab Size",
+          "type": "int",
+          "default": 30522,
+          "affects_shape": true,
+          "doc": "Vocabulary size",
+          "min": 2,
+          "max": 1000000
+        },
+        {
+          "name": "embedding_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Embedding vector size D",
+          "min": 1,
+          "max": 8192
+        }
+      ],
+      "rule": {
+        "kind": "embedding",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Lookup table mapping token IDs (B, T) to dense vectors (B, T, D).",
+        "formula": "(B, T) -> (B, T, D)"
+      },
+      "derivation_template": "Embedding(V={num_embeddings}, D={embedding_dim}): ({B},{T}) -> ({B},{T},{embedding_dim})"
+    },
+    {
+      "id": "pos_encoding_sinusoidal",
+      "name": "Sinusoidal PosEnc",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSinusoidalPosEnc",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Embedding width D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "max_len",
+          "label": "Max Length",
+          "type": "int",
+          "default": 2048,
+          "affects_shape": true,
+          "doc": "Precomputed sinusoidal table length",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "positional_encoding",
+        "config": {
+          "learned": false
+        }
+      },
+      "docs": {
+        "summary": "Adds fixed sinusoidal positional encodings to (B, T, D) embeddings.",
+        "formula": "(B, T, D) -> (B, T, D)"
+      },
+      "derivation_template": "SinusoidalPosEnc(D={embed_dim}, max={max_len}) -> {out_shape}"
+    },
+    {
+      "id": "pos_encoding_learned",
+      "name": "Learned PosEmbed",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabLearnedPosEmbed",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Embedding width D",
+          "min": 1,
+          "derived_from": "in.D"
+        },
+        {
+          "name": "max_len",
+          "label": "Max Length",
+          "type": "int",
+          "default": 512,
+          "affects_shape": true,
+          "doc": "Hard sequence length ceiling T <= max_len",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "positional_encoding",
+        "config": {
+          "learned": true
+        }
+      },
+      "docs": {
+        "summary": "Adds learnable positional embeddings; enforces T <= max_len (SHAPE-007).",
+        "formula": "T <= max_len; (B, T, D) -> (B, T, D)"
+      },
+      "derivation_template": "LearnedPosEmbed(D={embed_dim}, max={max_len}): checks T <= {max_len} -> {out_shape}"
+    },
+    {
+      "id": "patch_embed",
+      "name": "ViT Patch Embed",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabPatchEmbed",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Image",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Patches",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 3,
+          "affects_shape": true,
+          "doc": "Image channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "patch_size",
+          "label": "Patch Size",
+          "type": "int",
+          "default": 16,
+          "affects_shape": true,
+          "doc": "Square patch size P (must divide H and W)",
+          "min": 1
+        },
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Patch embedding dim D",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "patch_embed",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Splits NCHW image into non-overlapping PxP patches and projects to BTD tokens.",
+        "formula": "T = (H/P) * (W/P); H%P==0, W%P==0"
+      },
+      "derivation_template": "PatchEmbed(P={patch_size}, D={embed_dim}): ({H_in}/{patch_size})*({W_in}/{patch_size}) patches -> {out_shape}"
+    },
+    {
+      "id": "cls_token_prepend",
+      "name": "Prepend [CLS] Token",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabCLSTokenPrepend",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Seq+CLS",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Token embedding dim D",
+          "min": 1,
+          "derived_from": "in.D"
+        }
+      ],
+      "rule": {
+        "kind": "cls_token_prepend",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Prepends a learnable [CLS] token to a (B, T, D) sequence.",
+        "formula": "(B, T, D) -> (B, T + 1, D)"
+      },
+      "derivation_template": "PrependCLS(D={embed_dim}): T -> T+1 -> {out_shape}"
+    },
+    {
+      "id": "flatten",
+      "name": "Flatten",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Flatten",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Flat",
+            "layouts": [
+              "BD",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "start_dim",
+          "label": "Start Dim",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "First dimension to flatten (1 keeps batch)",
+          "min": 0,
+          "max": 5
+        },
+        {
+          "name": "end_dim",
+          "label": "End Dim",
+          "type": "int",
+          "default": -1,
+          "affects_shape": true,
+          "doc": "Last dimension to flatten (-1=end)",
+          "min": -1,
+          "max": 5
+        }
+      ],
+      "rule": {
+        "kind": "flatten",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Collapses contiguous tensor dimensions into a single axis.",
+        "formula": "(B, d1, d2, ...) -> (B, prod(d_i))"
+      },
+      "derivation_template": "Flatten(start={start_dim}, end={end_dim}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "reshape",
+      "name": "Reshape",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabReshape",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "target_shape",
+          "label": "Target Shape",
+          "type": "int_list",
+          "default": [
+            -1,
+            256
+          ],
+          "affects_shape": true,
+          "doc": "Dims excluding batch (at most one -1 allowed)"
+        }
+      ],
+      "rule": {
+        "kind": "reshape",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Reshapes tensor preserving total element count.",
+        "formula": "prod(in_dims[1:]) == prod(target_shape)"
+      },
+      "derivation_template": "Reshape({target_shape}): checks element product equality -> {out_shape}"
+    },
+    {
+      "id": "transpose",
+      "name": "Transpose",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabTranspose",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim0",
+          "label": "Dim 0",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "First axis to swap",
+          "min": 0,
+          "max": 5
+        },
+        {
+          "name": "dim1",
+          "label": "Dim 1",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Second axis to swap",
+          "min": 0,
+          "max": 5
+        }
+      ],
+      "rule": {
+        "kind": "transpose",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Swaps two tensor axes explicitly.",
+        "formula": "swap(dims[dim0], dims[dim1])"
+      },
+      "derivation_template": "Transpose({dim0}, {dim1}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "squeeze",
+      "name": "Squeeze",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSqueeze",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Axis",
+          "type": "int",
+          "default": -1,
+          "affects_shape": true,
+          "doc": "Singleton axis to remove (must equal 1)",
+          "min": -4,
+          "max": 4
+        }
+      ],
+      "rule": {
+        "kind": "squeeze",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Removes a dimension of size 1.",
+        "formula": "dims[dim] == 1 -> remove axis"
+      },
+      "derivation_template": "Squeeze(dim={dim}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "unsqueeze",
+      "name": "Unsqueeze",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabUnsqueeze",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Axis",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Index to insert singleton dimension",
+          "min": 0,
+          "max": 5
+        }
+      ],
+      "rule": {
+        "kind": "unsqueeze",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Inserts a dimension of size 1 at the given axis.",
+        "formula": "insert 1 at dim"
+      },
+      "derivation_template": "Unsqueeze(dim={dim}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "upsample_2d",
+      "name": "Upsample 2D",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Upsample",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "scale_factor",
+          "label": "Scale",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Integer spatial scale factor",
+          "min": 1,
+          "max": 16
+        },
+        {
+          "name": "mode",
+          "label": "Mode",
+          "type": "enum",
+          "default": "bilinear",
+          "affects_shape": false,
+          "doc": "Interpolation mode",
+          "choices": [
+            "nearest",
+            "bilinear",
+            "bicubic"
+          ]
+        }
+      ],
+      "rule": {
+        "kind": "upsample_2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Interpolates spatial dimensions H and W by scale_factor.",
+        "formula": "H' = H * scale, W' = W * scale"
+      },
+      "derivation_template": "Upsample2D(x{scale_factor}, {mode}): ({H_in},{W_in}) -> ({H_out},{W_out})"
+    },
+    {
+      "id": "zero_pad2d",
+      "name": "ZeroPad2d",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ZeroPad2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Symmetric zero padding on H and W",
+          "min": 0,
+          "max": 64
+        }
+      ],
+      "rule": {
+        "kind": "zero_pad2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Pads spatial boundaries with zeros.",
+        "formula": "H' = H + 2*pad, W' = W + 2*pad"
+      },
+      "derivation_template": "ZeroPad2d(p={padding}): ({H_in},{W_in}) -> ({H_out},{W_out})"
+    },
+    {
+      "id": "pixel_shuffle",
+      "name": "PixelShuffle",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.PixelShuffle",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "upscale_factor",
+          "label": "Upscale",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Spatial upscale factor r (C must be divisible by r^2)",
+          "min": 2,
+          "max": 8
+        }
+      ],
+      "rule": {
+        "kind": "pixel_shuffle",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Sub-pixel convolution rearrangement from channels to spatial resolution.",
+        "formula": "(B, C*r^2, H, W) -> (B, C, H*r, W*r)"
+      },
+      "derivation_template": "PixelShuffle(r={upscale_factor}): C % r^2 == 0 -> {out_shape}"
+    },
+    {
+      "id": "view_sequence",
+      "name": "Spatial -> Sequence",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabSpatialToSequence",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "take_cls",
+          "label": "Pool Mode",
+          "type": "enum",
+          "default": "flatten_hw",
+          "affects_shape": true,
+          "doc": "Convert (B,C,H,W) -> (B, H*W, C)",
+          "choices": [
+            "flatten_hw"
+          ]
+        }
+      ],
+      "rule": {
+        "kind": "view_sequence",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Flattens spatial grid HxW into sequence tokens of dimension C.",
+        "formula": "(B, C, H, W) -> (B, H*W, C)"
+      },
+      "derivation_template": "SpatialToSeq: ({C_in},{H_in},{W_in}) -> (B, {H_in}*{W_in}, {C_in})"
+    },
+    {
+      "id": "add",
+      "name": "Elementwise Add",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabAdd",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "add"
+        }
+      },
+      "docs": {
+        "summary": "Broadcast-compatible tensor addition.",
+        "formula": "out = broadcast(A, B)"
+      },
+      "derivation_template": "Add: broadcast({A}, {B}) -> {out_shape}"
+    },
+    {
+      "id": "residual_add",
+      "name": "Residual Skip Add",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabAdd",
+      "ports": {
+        "inputs": [
+          {
+            "id": "main",
+            "name": "Main",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "skip",
+            "name": "Skip",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "scale",
+          "label": "Residual Scale",
+          "type": "float",
+          "default": 1,
+          "affects_shape": false,
+          "doc": "Optional scalar multiplier on residual branch"
+        }
+      ],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "residual_add"
+        }
+      },
+      "docs": {
+        "summary": "Residual skip-connection addition (main + skip).",
+        "formula": "out = main + scale * skip"
+      },
+      "derivation_template": "ResidualAdd: {main} + {skip} -> {out_shape}"
+    },
+    {
+      "id": "multiply",
+      "name": "Elementwise Multiply",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabMultiply",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "multiply"
+        }
+      },
+      "docs": {
+        "summary": "Broadcast-compatible Hadamard (elementwise) product.",
+        "formula": "out = broadcast(A, B)"
+      },
+      "derivation_template": "Multiply: broadcast({A}, {B}) -> {out_shape}"
+    },
+    {
+      "id": "concat",
+      "name": "Concat",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabConcat",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Axis",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Concatenation axis (1=channels in NCHW / features in BD)",
+          "min": 0,
+          "max": 4
+        }
+      ],
+      "rule": {
+        "kind": "concat",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Concatenates tensors along a chosen axis; all other axes must match.",
+        "formula": "out[dim] = A[dim] + B[dim]"
+      },
+      "derivation_template": "Concat(dim={dim}): {A} || {B} -> {out_shape}"
+    },
+    {
+      "id": "gated_fusion",
+      "name": "Gated Fusion",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabGatedFusion",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "Gate",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "gated_fusion"
+        }
+      },
+      "docs": {
+        "summary": "SwiGLU/GLU-style gated elementwise product: A * sigmoid(Gate).",
+        "formula": "out = A * sigmoid(Gate)"
+      },
+      "derivation_template": "GatedFusion: {A} * sig({Gate}) -> {out_shape}"
+    },
+    {
+      "id": "dropout",
+      "name": "Dropout",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Dropout",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "p",
+          "label": "Drop Prob",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Probability of zeroing elements during training",
+          "min": 0,
+          "max": 0.95
+        },
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Perform operation in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "dropout"
+        }
+      },
+      "docs": {
+        "summary": "Randomly zeroes elements with probability p.",
+        "formula": "y = x * mask / (1 - p) during training"
+      },
+      "derivation_template": "Dropout(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "dropout2d",
+      "name": "Dropout2d (Spatial)",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Dropout2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "p",
+          "label": "Drop Prob",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Probability of zeroing elements during training",
+          "min": 0,
+          "max": 0.95
+        },
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Perform operation in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "dropout2d"
+        }
+      },
+      "docs": {
+        "summary": "Drops entire 2D feature map channels independently.",
+        "formula": "y = x * mask / (1 - p) during training"
+      },
+      "derivation_template": "Dropout2d (Spatial)(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "drop_path",
+      "name": "DropPath (Stochastic)",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabDropPath",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "p",
+          "label": "Drop Prob",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Probability of zeroing elements during training",
+          "min": 0,
+          "max": 0.95
+        },
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Perform operation in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "drop_path"
+        }
+      },
+      "docs": {
+        "summary": "Stochastic depth residual drop per sample.",
+        "formula": "y = x * mask / (1 - p) during training"
+      },
+      "derivation_template": "DropPath (Stochastic)(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "alpha_dropout",
+      "name": "AlphaDropout",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AlphaDropout",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BD",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "p",
+          "label": "Drop Prob",
+          "type": "float",
+          "default": 0.1,
+          "affects_shape": false,
+          "doc": "Probability of zeroing elements during training",
+          "min": 0,
+          "max": 0.95
+        },
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Perform operation in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "alpha_dropout"
+        }
+      },
+      "docs": {
+        "summary": "Mean/variance-preserving dropout for SELU networks.",
+        "formula": "y = x * mask / (1 - p) during training"
+      },
+      "derivation_template": "AlphaDropout(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "gaussian_noise",
+      "name": "Gaussian Noise",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabGaussianNoise",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "p",
+          "label": "Drop Prob",
+          "type": "float",
+          "default": 0.05,
+          "affects_shape": false,
+          "doc": "Probability of zeroing elements during training",
+          "min": 0,
+          "max": 0.95
+        },
+        {
+          "name": "inplace",
+          "label": "In-place",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Perform operation in-place"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "gaussian_noise"
+        }
+      },
+      "docs": {
+        "summary": "Adds zero-mean Gaussian noise during training.",
+        "formula": "y = x * mask / (1 - p) during training"
+      },
+      "derivation_template": "Gaussian Noise(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "head_image_classification",
+      "name": "Image Classifier Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "audio"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Linear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Features",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "logits",
+            "name": "Logits",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 512,
+          "affects_shape": true,
+          "doc": "Incoming pooled feature size",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 10,
+          "affects_shape": true,
+          "doc": "Locked from Task Card",
+          "min": 1,
+          "max": 100000
+        }
+      ],
+      "rule": {
+        "kind": "head_classification",
+        "config": {
+          "task": "image_classification"
+        }
+      },
+      "docs": {
+        "summary": "Terminal linear classification head emitting class logits (B, num_classes).",
+        "formula": "(B, D) -> (B, num_classes)"
+      },
+      "derivation_template": "ImageHead({in_features} -> {num_classes} classes) -> {out_shape}"
+    },
+    {
+      "id": "head_text_classification",
+      "name": "Text Classifier Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "LayerLabSequencePoolHead",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Features",
+            "layouts": [
+              "BTD",
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "logits",
+            "name": "Logits",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Sequence or pooled feature size",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 4,
+          "affects_shape": true,
+          "doc": "Locked from Task Card",
+          "min": 1
+        },
+        {
+          "name": "pooling",
+          "label": "Seq Pooling",
+          "type": "enum",
+          "default": "cls",
+          "affects_shape": false,
+          "doc": "Pool first [CLS] token or mean over T",
+          "choices": [
+            "cls",
+            "mean"
+          ]
+        }
+      ],
+      "rule": {
+        "kind": "head_classification",
+        "config": {
+          "task": "text_classification",
+          "accepts_btd": true
+        }
+      },
+      "docs": {
+        "summary": "Pools BTD sequence (CLS/mean) or takes BD vector and projects to class logits.",
+        "formula": "(B, T, D) or (B, D) -> (B, num_classes)"
+      },
+      "derivation_template": "TextHead({in_features} -> {num_classes} classes, pool={pooling}) -> {out_shape}"
+    },
+    {
+      "id": "head_tabular_classification",
+      "name": "Tabular Classifier Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "tabular"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Linear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Features",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "logits",
+            "name": "Logits",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Incoming feature size",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 2,
+          "affects_shape": true,
+          "doc": "Locked from Task Card",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "head_classification",
+        "config": {
+          "task": "tabular_classification"
+        }
+      },
+      "docs": {
+        "summary": "Terminal linear classifier for tabular data.",
+        "formula": "(B, D) -> (B, num_classes)"
+      },
+      "derivation_template": "TabularClassHead({in_features} -> {num_classes}) -> {out_shape}"
+    },
+    {
+      "id": "head_tabular_regression",
+      "name": "Tabular Regression Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "tabular"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Linear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Features",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "preds",
+            "name": "Predictions",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 128,
+          "affects_shape": true,
+          "doc": "Incoming feature size",
+          "min": 1,
+          "derived_from": "in.last"
+        },
+        {
+          "name": "out_features",
+          "label": "Targets",
+          "type": "int",
+          "default": 1,
+          "affects_shape": true,
+          "doc": "Number of continuous target outputs",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "head_regression",
+        "config": {
+          "task": "tabular_regression"
+        }
+      },
+      "docs": {
+        "summary": "Terminal continuous regression head.",
+        "formula": "(B, D) -> (B, targets)"
+      },
+      "derivation_template": "TabularRegHead({in_features} -> {out_features}) -> {out_shape}"
+    },
+    {
+      "id": "head_detection_box",
+      "name": "Detection Box Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Conv2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "FeatureMap",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "boxes",
+            "name": "BoxLogits",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 256,
+          "affects_shape": true,
+          "doc": "Feature channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 20,
+          "affects_shape": true,
+          "doc": "Object classes",
+          "min": 1
+        },
+        {
+          "name": "num_anchors",
+          "label": "Anchors",
+          "type": "int",
+          "default": 9,
+          "affects_shape": true,
+          "doc": "Anchors per grid cell",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "head_detection",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Dense spatial detection head (P8 full workflow).",
+        "formula": "(B, C, H, W) -> (B, anchors*(4+classes), H, W)"
+      },
+      "derivation_template": "DetectionHead -> (B, {C_out}, {H_in}, {W_in})"
+    },
+    {
+      "id": "head_segmentation_mask",
+      "name": "Segmentation Mask Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Conv2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "FeatureMap",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "masks",
+            "name": "MaskLogits",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_channels",
+          "label": "In Channels",
+          "type": "int",
+          "default": 64,
+          "affects_shape": true,
+          "doc": "Feature channels",
+          "min": 1,
+          "derived_from": "in.C"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 21,
+          "affects_shape": true,
+          "doc": "Pixel semantic classes",
+          "min": 1
+        }
+      ],
+      "rule": {
+        "kind": "head_segmentation",
+        "config": {}
+      },
+      "docs": {
+        "summary": "1x1 per-pixel semantic segmentation head (P8 full workflow).",
+        "formula": "(B, C, H, W) -> (B, num_classes, H, W)"
+      },
+      "derivation_template": "SegHead({in_channels} -> {num_classes} classes) -> (B, {num_classes}, {H_in}, {W_in})"
+    }
+  ]
+}

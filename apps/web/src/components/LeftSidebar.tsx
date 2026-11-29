@@ -1,0 +1,486 @@
+import React, { useMemo, useState } from "react";
+import type {
+  DatasetDraft,
+  GraphDocument,
+  GraphEvalResult,
+  LayerDescriptor,
+  Modality,
+  TaskCard,
+  TaskKind,
+  TensorLayout,
+} from "@layerlab/protocol";
+import { CatalogIndex, formatShape } from "@layerlab/shape-engine";
+import { CATEGORY_COLORS } from "../lib/theme";
+import type { ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
+import { AlertCircle, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Plus, Search, Star, Upload } from "lucide-react";
+
+export type RailTab = "catalog" | "outline" | "dataset" | "projects";
+
+interface LeftSidebarProps {
+  activeTab: RailTab;
+  catalog: LayerDescriptor[];
+  catalogIndex: CatalogIndex;
+  graph: GraphDocument;
+  evalResult: GraphEvalResult | null;
+  selectedIds: string[];
+  onSelect: (ids: string[]) => void;
+  onAddLayer: (desc: LayerDescriptor) => void;
+  datasetDraft: DatasetDraft | null;
+  taskCard: TaskCard | null;
+  onSaveDraft: (draft: DatasetDraft) => void;
+  projects: ProjectSummary[];
+  activeProject: ProjectRecord | null;
+  templates: TemplateSummary[];
+  onSwitchProject: (id: string) => void;
+  onCreateProject: (name: string, templateId: string | null) => void;
+  onExportLayerLab: () => void;
+  onImportLayerLab: (file: File) => void;
+  searchInputRef: React.RefObject<HTMLInputElement | null>;
+}
+
+const TASK_OPTIONS: Array<{ task: TaskKind; modality: Modality; layout: TensorLayout; defaultShape: Array<number | string> }> = [
+  { task: "image_classification", modality: "image", layout: "NCHW", defaultShape: ["B", 3, 224, 224] },
+  { task: "text_classification", modality: "text", layout: "BTD", defaultShape: ["B", 128] },
+  { task: "tabular_classification", modality: "tabular", layout: "BD", defaultShape: ["B", 32] },
+  { task: "tabular_regression", modality: "tabular", layout: "BD", defaultShape: ["B", 16] },
+  { task: "object_detection", modality: "image", layout: "NCHW", defaultShape: ["B", 3, 512, 512] },
+  { task: "semantic_segmentation", modality: "image", layout: "NCHW", defaultShape: ["B", 3, 256, 256] },
+  { task: "audio_classification", modality: "audio", layout: "BCL", defaultShape: ["B", 1, 16000] },
+];
+
+export const LeftSidebar: React.FC<LeftSidebarProps> = ({
+  activeTab,
+  catalogIndex,
+  graph,
+  evalResult,
+  selectedIds,
+  onSelect,
+  onAddLayer,
+  datasetDraft,
+  taskCard,
+  onSaveDraft,
+  projects,
+  activeProject,
+  templates,
+  onSwitchProject,
+  onCreateProject,
+  onExportLayerLab,
+  onImportLayerLab,
+  searchInputRef,
+}) => {
+  const [query, setQuery] = useState("");
+  const [taskFilter, setTaskFilter] = useState<"all" | "vision" | "text" | "tabular" | "audio">("all");
+  const [showAllCompat, setShowAllCompat] = useState(true);
+  const [favorites, setFavorites] = useState<Set<string>>(() => new Set(["conv2d", "linear", "multihead_attention", "residual_add"]));
+  const [newProjName, setNewProjName] = useState("");
+  const [newProjTpl, setNewProjTpl] = useState("resnet_block");
+
+  // Local Dataset Draft form state
+  const [draftForm, setDraftForm] = useState<DatasetDraft>(() =>
+    datasetDraft ?? {
+      dataset_id: "ds_draft_custom",
+      name: "Untitled Dataset Draft",
+      modality: "image",
+      task: "image_classification",
+      input_layout: "NCHW",
+      input_shape: ["B", 3, 224, 224],
+      num_classes: 10,
+      class_names: [],
+      split_strategy: "stratified",
+      split_ratios: [0.7, 0.15, 0.15],
+      is_provisional: true,
+    }
+  );
+
+  React.useEffect(() => {
+    if (datasetDraft) setDraftForm(datasetDraft);
+  }, [datasetDraft]);
+
+  const selectedNodeId = selectedIds[0];
+  const upstreamSpec = useMemo(() => {
+    if (!selectedNodeId || !evalResult) return null;
+    const nr = evalResult.nodes[selectedNodeId];
+    return nr ? Object.values(nr.outputs)[0] ?? null : null;
+  }, [selectedNodeId, evalResult]);
+
+  const filteredLayers = useMemo(() => {
+    const matches = catalogIndex.search(query, taskFilter);
+    return matches
+      .map((layer) => ({
+        layer,
+        compat: catalogIndex.checkCompatibility(layer, upstreamSpec, taskCard),
+      }))
+      .filter((item) => showAllCompat || item.compat.compatible)
+      .sort((a, b) => {
+        const af = favorites.has(a.layer.id) ? 0 : 1;
+        const bf = favorites.has(b.layer.id) ? 0 : 1;
+        if (af !== bf) return af - bf;
+        if (a.compat.compatible !== b.compat.compatible) return a.compat.compatible ? -1 : 1;
+        return 0;
+      });
+  }, [catalogIndex, query, taskFilter, upstreamSpec, taskCard, showAllCompat, favorites]);
+
+  const topoNodes = useMemo(() => {
+    const map = new Map(graph.nodes.map((n) => [n.id, n]));
+    const order = evalResult?.topo_order ?? graph.nodes.map((n) => n.id);
+    return order.map((id) => map.get(id)).filter(Boolean);
+  }, [graph.nodes, evalResult]);
+
+  if (activeTab === "catalog") {
+    return (
+      <aside className="left-panel" aria-label="Layer Catalog">
+        <div className="panel-header">
+          <span>Catalog ({filteredLayers.length})</span>
+          <span className="badge mono">v{catalogIndex.version}</span>
+        </div>
+        <div style={{ padding: "10px 10px 8px", borderBottom: "1px solid var(--border)", display: "grid", gap: 8 }}>
+          <div style={{ position: "relative" }}>
+            <Search size={13} style={{ position: "absolute", left: 9, top: 9, color: "var(--text-lo)" }} />
+            <input
+              ref={searchInputRef}
+              className="input-field"
+              style={{ paddingLeft: 28 }}
+              placeholder="Search 72 layers... (/)"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search layer catalog"
+            />
+          </div>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            {(["all", "vision", "text", "tabular", "audio"] as const).map((t) => (
+              <button
+                key={t}
+                className={`btn ${taskFilter === t ? "btn-primary" : ""}`}
+                style={{ height: 24, padding: "0 8px", fontSize: 11, textTransform: "capitalize" }}
+                onClick={() => setTaskFilter(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "var(--text-mid)", cursor: "pointer" }}>
+            <input type="checkbox" checked={showAllCompat} onChange={(e) => setShowAllCompat(e.target.checked)} />
+            Show incompatible layers with math reasons
+          </label>
+        </div>
+
+        <div className="panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          {filteredLayers.map(({ layer, compat }) => {
+            const accent = CATEGORY_COLORS[layer.category];
+            const isFav = favorites.has(layer.id);
+            return (
+              <div
+                key={layer.id}
+                style={{
+                  border: "1px solid var(--border)",
+                  borderLeft: `3px solid ${compat.compatible ? accent : "var(--border)"}`,
+                  borderRadius: 8,
+                  padding: "8px 9px",
+                  background: compat.compatible ? "var(--elevated)" : "var(--bg)",
+                  opacity: compat.compatible ? 1 : 0.52,
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+                  <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                    <span>{layer.name}</span>
+                    {layer.phase === "P8" && <span className="badge" style={{ fontSize: 9 }}>P8</span>}
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                    <button
+                      className="btn-ghost"
+                      style={{ border: "none", padding: 2, background: "transparent" }}
+                      onClick={() => {
+                        const next = new Set(favorites);
+                        if (isFav) next.delete(layer.id);
+                        else next.add(layer.id);
+                        setFavorites(next);
+                      }}
+                      title="Toggle favorite"
+                    >
+                      <Star size={12} fill={isFav ? "var(--warn)" : "none"} color={isFav ? "var(--warn)" : "var(--text-lo)"} />
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                      disabled={!compat.compatible}
+                      onClick={() => onAddLayer(layer)}
+                      title={compat.compatible ? "Add to canvas" : compat.reason}
+                    >
+                      <Plus size={12} /> Add
+                    </button>
+                  </div>
+                </div>
+                <div style={{ fontSize: 11, color: "var(--text-mid)", marginTop: 3 }}>
+                  {compat.compatible ? layer.docs.summary : <span style={{ color: "var(--error)" }}>{compat.code}: {compat.reason}</span>}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+    );
+  }
+
+  if (activeTab === "outline") {
+    return (
+      <aside className="left-panel" aria-label="Structural Outline">
+        <div className="panel-header">
+          <span>Structural Outline</span>
+          <span className="badge mono">{topoNodes.length} nodes</span>
+        </div>
+        <div className="panel-scroll" role="tree" aria-label="Graph topological outline">
+          {topoNodes.map((n, idx) => {
+            if (!n) return null;
+            const desc = catalogIndex.get(n.catalog_id);
+            const nr = evalResult?.nodes[n.id];
+            const outSpec = nr ? Object.values(nr.outputs)[0] : undefined;
+            const isSel = selectedIds.includes(n.id);
+            return (
+              <button
+                key={n.id}
+                role="treeitem"
+                aria-selected={isSel}
+                onClick={() => onSelect([n.id])}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  padding: "7px 8px",
+                  marginBottom: 4,
+                  borderRadius: 6,
+                  border: `1px solid ${isSel ? "var(--primary)" : "var(--border-subtle)"}`,
+                  background: isSel ? "var(--primary-glow)" : "var(--elevated)",
+                }}
+              >
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ fontSize: 12, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 }}>
+                    <span className="mono" style={{ color: "var(--text-lo)", fontSize: 10 }}>{idx + 1}.</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                      {n.label || desc?.name || n.catalog_id}
+                    </span>
+                  </div>
+                  <div className="mono" style={{ fontSize: 10.5, color: "var(--cyan)", marginTop: 2 }}>
+                    {outSpec ? formatShape(outSpec.dims) : "unconnected"}
+                  </div>
+                </div>
+                {nr?.status === "error" ? (
+                  <AlertCircle size={14} color="var(--error)" />
+                ) : (
+                  <CheckCircle2 size={14} color="var(--success)" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+    );
+  }
+
+  if (activeTab === "dataset") {
+    return (
+      <aside className="left-panel" aria-label="Dataset Draft and Task Card">
+        <div className="panel-header">
+          <span>Dataset Draft & Task Card</span>
+          <span className="badge" style={{ color: "var(--warn)" }}>Provisional</span>
+        </div>
+        <div className="panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ fontSize: 11.5, color: "var(--text-mid)" }}>
+            Soft gate (`FR-M10-10`): declare modality, task, input spec, and classes to lock your Input and Head before binding files.
+          </div>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>
+            <span style={{ color: "var(--text-mid)" }}>Draft Name</span>
+            <input
+              className="input-field"
+              value={draftForm.name}
+              onChange={(e) => setDraftForm({ ...draftForm, name: e.target.value })}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>
+            <span style={{ color: "var(--text-mid)" }}>Task & Modality</span>
+            <select
+              className="input-field"
+              value={draftForm.task}
+              onChange={(e) => {
+                const opt = TASK_OPTIONS.find((o) => o.task === e.target.value)!;
+                setDraftForm({
+                  ...draftForm,
+                  task: opt.task,
+                  modality: opt.modality,
+                  input_layout: opt.layout,
+                  input_shape: opt.defaultShape,
+                });
+              }}
+            >
+              {TASK_OPTIONS.map((o) => (
+                <option key={o.task} value={o.task}>
+                  {o.task} ({o.modality})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>
+            <span style={{ color: "var(--text-mid)" }}>Input Shape ({draftForm.input_layout})</span>
+            <input
+              className="input-field mono"
+              value={draftForm.input_shape.join(", ")}
+              onChange={(e) => {
+                const parsed = e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((s) => (/^\d+$/.test(s) ? parseInt(s, 10) : s));
+                if (parsed.length > 0) setDraftForm({ ...draftForm, input_shape: parsed });
+              }}
+            />
+          </label>
+
+          <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>
+            <span style={{ color: "var(--text-mid)" }}>Classes / Targets</span>
+            <input
+              type="number"
+              min={1}
+              className="input-field mono"
+              value={draftForm.num_classes}
+              onChange={(e) => setDraftForm({ ...draftForm, num_classes: Math.max(1, parseInt(e.target.value || "1", 10)) })}
+            />
+          </label>
+
+          <button className="btn btn-primary" onClick={() => onSaveDraft(draftForm)}>
+            <Database size={13} /> Lock Task Card & Sync
+          </button>
+
+          {taskCard && (
+            <div style={{ padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", display: "grid", gap: 6 }}>
+              <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                <Lock size={12} color="var(--primary)" /> Active Task Card
+              </div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--text-mid)" }}>
+                Head: <span style={{ color: "var(--text-hi)" }}>{taskCard.required_head}</span>
+              </div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--text-mid)" }}>
+                Input: <span style={{ color: "var(--cyan)" }}>{taskCard.locked_input_layout} ({taskCard.locked_input_shape.join("×")})</span>
+              </div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--text-mid)" }}>
+                Classes: <span style={{ color: "var(--text-hi)" }}>{taskCard.num_classes}</span>
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-lo)" }}>
+                Losses: {taskCard.losses.join(", ")}
+              </div>
+              <div style={{ fontSize: 11, color: "var(--text-lo)" }}>
+                Metrics: {taskCard.metrics.join(", ")}
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
+  return (
+    <aside className="left-panel" aria-label="Projects and .layerlab">
+      <div className="panel-header">
+        <span>Projects & Snapshots</span>
+      </div>
+      <div className="panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={{ display: "grid", gap: 6, padding: 10, background: "var(--elevated)", borderRadius: 8, border: "1px solid var(--border)" }}>
+          <div style={{ fontWeight: 600, fontSize: 12 }}>New Project</div>
+          <input
+            className="input-field"
+            placeholder="Project name..."
+            value={newProjName}
+            onChange={(e) => setNewProjName(e.target.value)}
+          />
+          <select className="input-field" value={newProjTpl} onChange={(e) => setNewProjTpl(e.target.value)}>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                Template: {t.name}
+              </option>
+            ))}
+            <option value="">Blank Project</option>
+          </select>
+          <button
+            className="btn btn-primary"
+            onClick={() => {
+              onCreateProject(newProjName.trim() || "New Architecture", newProjTpl || null);
+              setNewProjName("");
+            }}
+          >
+            <FolderPlus size={13} /> Create Project
+          </button>
+        </div>
+
+        <div style={{ display: "flex", gap: 6 }}>
+          <button className="btn" style={{ flex: 1 }} onClick={onExportLayerLab}>
+            <Download size={13} /> Export .layerlab
+          </button>
+          <label className="btn" style={{ flex: 1, cursor: "pointer", justifyContent: "center" }}>
+            <Upload size={13} /> Import
+            <input
+              type="file"
+              accept=".json,.layerlab.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) onImportLayerLab(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        </div>
+
+        <div style={{ fontWeight: 600, fontSize: 11, color: "var(--text-lo)", textTransform: "uppercase" }}>
+          Workspace Projects
+        </div>
+        <div style={{ display: "grid", gap: 5 }}>
+          {projects.map((p) => {
+            const active = activeProject?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                onClick={() => onSwitchProject(p.id)}
+                style={{
+                  textAlign: "left",
+                  padding: "8px 10px",
+                  borderRadius: 7,
+                  border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`,
+                  background: active ? "var(--primary-glow)" : "var(--elevated)",
+                }}
+              >
+                <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                  <Layers size={12} color={active ? "var(--primary)" : "var(--text-lo)"} />
+                  {p.name}
+                </div>
+                <div className="mono" style={{ fontSize: 10.5, color: "var(--text-lo)", marginTop: 2 }}>
+                  {p.task ?? "Draftless"}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {activeProject && (
+          <>
+            <div style={{ fontWeight: 600, fontSize: 11, color: "var(--text-lo)", textTransform: "uppercase", marginTop: 4 }}>
+              Version Snapshots ({activeProject.versions.length})
+            </div>
+            <div style={{ display: "grid", gap: 4 }}>
+              {activeProject.versions.map((v) => (
+                <div key={v.id} style={{ padding: "6px 8px", borderRadius: 6, background: "var(--bg)", border: "1px solid var(--border-subtle)" }}>
+                  <div style={{ fontSize: 11.5, fontWeight: 500 }}>{v.note}</div>
+                  <div className="mono" style={{ fontSize: 10, color: "var(--text-lo)" }}>
+                    {v.id} · {new Date(v.created_at).toLocaleTimeString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://layerlab.local/schemas/layerlab.v1.schema.json",
+  "title": "LayerLab Project File v1",
+  "type": "object",
+  "required": ["schema_version", "id", "name", "catalog_version", "graph", "created_at", "updated_at"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": { "type": "string" },
+    "name": { "type": "string", "minLength": 1 },
+    "catalog_version": { "type": "string" },
+    "dataset_draft": {
+      "type": ["object", "null"],
+      "properties": {
+        "dataset_id": { "type": "string" },
+        "name": { "type": "string" },
+        "modality": { "enum": ["image", "text", "tabular", "audio"] },
+        "task": {
+          "enum": [
+            "image_classification",
+            "text_classification",
+            "tabular_regression",
+            "tabular_classification",
+            "object_detection",
+            "semantic_segmentation",
+            "audio_classification"
+          ]
+        },
+        "input_layout": { "enum": ["NCHW", "BTD", "BD", "BCL"] },
+        "input_shape": { "type": "array", "items": { "type": ["integer", "string"] } },
+        "num_classes": { "type": "integer", "minimum": 1 },
+        "class_names": { "type": "array", "items": { "type": "string" } },
+        "split_strategy": { "enum": ["stratified", "grouped", "temporal", "random"] },
+        "split_ratios": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "is_provisional": { "type": "boolean" }
+      }
+    },
+    "task_card": {
+      "type": ["object", "null"],
+      "properties": {
+        "task": { "type": "string" },
+        "modality": { "type": "string" },
+        "required_head": { "type": "string" },
+        "num_classes": { "type": "integer" },
+        "losses": { "type": "array", "items": { "type": "string" } },
+        "metrics": { "type": "array", "items": { "type": "string" } },
+        "locked_input_shape": { "type": "array", "items": { "type": ["integer", "string"] } },
+        "locked_input_layout": { "type": "string" }
+      }
+    },
+    "graph": {
+      "type": "object",
+      "required": ["nodes", "edges"],
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "catalog_id", "catalog_version", "position", "arch_params"],
+            "properties": {
+              "id": { "type": "string" },
+              "label": { "type": "string" },
+              "catalog_id": { "type": "string" },
+              "catalog_version": { "type": "string" },
+              "arch_params": { "type": "object" },
+              "train_attrs": { "type": "object" },
+              "derived_params": { "type": "array", "items": { "type": "string" } },
+              "locked_by": { "type": ["string", "null"] },
+              "frozen": { "type": "boolean" },
+              "pinned_shape": { "type": ["array", "null"] },
+              "position": {
+                "type": "object",
+                "required": ["x", "y"],
+                "properties": {
+                  "x": { "type": "number" },
+                  "y": { "type": "number" },
+                  "z": { "type": "number" }
+                }
+              },
+              "notes": { "type": "string" }
+            }
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "from_node", "from_port", "to_node", "to_port"],
+            "properties": {
+              "id": { "type": "string" },
+              "from_node": { "type": "string" },
+              "from_port": { "type": "string" },
+              "to_node": { "type": "string" },
+              "to_port": { "type": "string" }
+            }
+          }
+        },
+        "frames": { "type": "array" },
+        "viewport": { "type": "object" }
+      }
+    },
+    "created_at": { "type": "string" },
+    "updated_at": { "type": "string" }
+  }
+}

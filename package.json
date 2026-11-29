@@ -1,0 +1,22 @@
+{
+  "name": "layerlab",
+  "version": "0.1.0",
+  "private": true,
+  "description": "LayerLab — Local-first visual neural-architecture studio with 3D volumetric architecture view",
+  "packageManager": "pnpm@10.0.0",
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:web": "pnpm --filter @layerlab/web dev",
+    "dev:api": "uv run --project apps/api uvicorn layerlab_api.main:app --reload --port 8420",
+    "build": "pnpm --filter @layerlab/protocol build && pnpm --filter @layerlab/shape-engine build && pnpm --filter @layerlab/web build",
+    "test:ts": "pnpm --filter @layerlab/shape-engine test",
+    "test:py": "uv run --project apps/api pytest",
+    "test:parity": "pnpm test:ts && uv run --project apps/api pytest ../../tests/parity",
+    "gen:protocol": "node scripts/gen-protocol.mjs",
+    "typecheck": "pnpm -r typecheck"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

@@ -1,0 +1,104 @@
+:root,
+[data-theme="dark"] {
+  --bg: #0A0C10;
+  --surface: #11141B;
+  --elevated: #171B24;
+  --hover: #1E2330;
+  --border: #2A3140;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --text-hi: #EDF0F5;
+  --text-mid: #A3ACBD;
+  --text-lo: #6C7688;
+  --primary: #7C5CFF;
+  --primary-hover: #8F75FF;
+  --primary-glow: rgba(124, 92, 255, 0.25);
+  --cyan: #22D3EE;
+  --success: #3DDC97;
+  --warn: #FFC53D;
+  --error: #FF5C5C;
+  --shadow-elevated: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --grid-dot: rgba(163, 172, 189, 0.14);
+}
+
+[data-theme="light"] {
+  --bg: #F4F6FA;
+  --surface: #FFFFFF;
+  --elevated: #F8FAFC;
+  --hover: #EEF2F7;
+  --border: #D5DCE6;
+  --border-subtle: rgba(15, 23, 42, 0.08);
+  --text-hi: #0F172A;
+  --text-mid: #334155;
+  --text-lo: #64748B;
+  --primary: #6342F5;
+  --primary-hover: #5331E3;
+  --primary-glow: rgba(99, 66, 245, 0.2);
+  --cyan: #0891B2;
+  --success: #0F9D68;
+  --warn: #B45309;
+  --error: #DC2626;
+  --shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --grid-dot: rgba(15, 23, 42, 0.12);
+}
+
+:root {
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Motion timings */
+  --dur-spawn: 160ms;
+  --dur-edge: 200ms;
+  --dur-hover: 120ms;
+  --dur-layout: 300ms;
+  --ease-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Category accents (PRD §22.2) */
+  --cat-input: #94A3B8;
+  --cat-conv: #38BDF8;
+  --cat-norm: #A78BFA;
+  --cat-activation: #A3E635;
+  --cat-attention: #F472B6;
+  --cat-recurrent: #FB923C;
+  --cat-linear: #FDE68A;
+  --cat-regularization: #64748B;
+  --cat-merge: #5EEAD4;
+  --cat-reshape: #38BDF8;
+  --cat-output: #FB7185;
+
+  /* Edge tensor families (PRD §8.3) */
+  --edge-spatial: #2DD4BF;
+  --edge-sequence: #818CF8;
+  --edge-vector: #D6A756;
+  --edge-logits: #E8835A;
+  --edge-mask: #64748B;
+}
+
+[data-density="compact"] {
+  --row-h: 28px;
+  --panel-pad: 8px;
+  --card-pad: 8px;
+}
+
+[data-density="comfortable"] {
+  --row-h: 34px;
+  --panel-pad: 12px;
+  --card-pad: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-spawn: 0ms;
+    --dur-edge: 0ms;
+    --dur-hover: 0ms;
+    --dur-layout: 0ms;
+  }
+}

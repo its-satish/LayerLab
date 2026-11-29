@@ -1,0 +1,26 @@
+# Dependencies & caches
+node_modules/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Builds & generated artifacts
+dist/
+build/
+*.tsbuildinfo
+
+# Local runtime & SQLite DB
+data/
+*.db
+*.sqlite*
+.env
+.env.*
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
