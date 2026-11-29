@@ -8,6 +8,12 @@ dependencies = [
     "uvicorn[standard]>=0.34.0",
     "pydantic>=2.10.4",
     "psutil>=6.1.1",
+    "libcst>=1.9.0",
+    "torch>=2.15.0",
+    "pillow>=13.0.0",
+    "safetensors>=0.8.0",
+    "python-multipart>=0.0.34",
+    "numpy>=2.5.5",
 ]
 
 [dependency-groups]

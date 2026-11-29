@@ -13,6 +13,7 @@ interface ThreeArchViewportProps {
   selectedIds: string[];
   onSelect: (ids: string[]) => void;
   reducedMotion: boolean;
+  theme: "dark" | "light";
 }
 
 interface ProjectedLabel {
@@ -105,11 +106,13 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   selectedIds,
   onSelect,
   reducedMotion,
+  theme,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [pulseEnabled, setPulseEnabled] = useState(!reducedMotion);
   const [hudLabels, setHudLabels] = useState<ProjectedLabel[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ w: 1200, h: 800 });
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const pulseRef = useRef(pulseEnabled && !reducedMotion);
@@ -166,7 +169,10 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     fitAll: () => void;
     resetView: () => void;
     rebuild: () => void;
+    applyTheme: (t: "dark" | "light") => void;
   } | null>(null);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
   const edgesRef = useRef(graph.edges);
   edgesRef.current = graph.edges;
   const evalRef = useRef(evalResult);
@@ -215,10 +221,24 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     fillLight.position.set(0, -6, 14);
     scene.add(ambient, keyLight, rimLight, fillLight);
 
-    // Subtle volumetric studio grid
-    const grid = new THREE.GridHelper(90, 45, 0x2a3140, 0x171b24);
+    // Subtle volumetric studio grid (dark/light swapped dynamically via applyTheme)
+    let grid = new THREE.GridHelper(90, 45, 0x2a3140, 0x171b24);
     grid.position.y = 0;
     scene.add(grid);
+
+    const applyTheme = (t: "dark" | "light") => {
+      const isLight = t === "light";
+      scene.fog = new THREE.FogExp2(isLight ? 0xf3f5f9 : 0x0a0c10, isLight ? 0.012 : 0.018);
+      ambient.intensity = isLight ? 1.05 : 0.75;
+      keyLight.intensity = isLight ? 1.45 : 1.35;
+      scene.remove(grid);
+      grid.geometry.dispose();
+      (grid.material as THREE.Material).dispose();
+      grid = new THREE.GridHelper(90, 45, isLight ? 0xcbd5e1 : 0x2a3140, isLight ? 0xe2e8f0 : 0x171b24);
+      grid.position.y = 0;
+      scene.add(grid);
+    };
+    applyTheme(themeRef.current);
 
     // Shared pooled geometries (reused across all nodes)
     const unitBoxGeo = tracker.trackGeo(new THREE.BoxGeometry(1, 1, 1));
@@ -408,6 +428,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       fitAll,
       resetView: fitAll,
       rebuild: rebuildSceneObjects,
+      applyTheme,
     };
 
     // Initial fit on mount
@@ -458,6 +479,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      setCanvasSize({ w, h });
     });
     resizeObserver.observe(container);
 
@@ -538,6 +560,8 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       for (const g of rebuildEdgeGeos) g.dispose();
       for (const m of rebuildEdgeMats) m.dispose();
       if (pulseInstanced) pulseInstanced.dispose();
+      grid.geometry.dispose();
+      (grid.material as THREE.Material).dispose();
       controls.dispose();
       tracker.disposeAll();
       renderer.dispose();
@@ -552,6 +576,11 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     sceneApiRef.current?.rebuild();
   }, [slabs, graph.edges, evalResult, selectedIds]);
 
+  // Dynamically sync Three.js fog/grid/lighting to active Dark/Light theme
+  useEffect(() => {
+    sceneApiRef.current?.applyTheme(theme);
+  }, [theme]);
+
   return (
     <div style={{ position: "relative", flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden", background: "var(--bg)" }}>
       <div ref={mountRef} style={{ width: "100%", height: "100%" }} aria-label="3D Volumetric Neural Architecture Viewport" />
@@ -559,7 +588,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       {/* Projected crisp DOM HUD labels */}
       <div style={{ position: "absolute", inset: 0, pointerEvents: "none", overflow: "hidden" }}>
         {hudLabels
-          .filter((l) => l.visible && l.x > -80 && l.x < 2400 && l.y > -40 && l.y < 1400)
+          .filter((l) => l.visible && l.x > -80 && l.x < canvasSize.w + 80 && l.y > -40 && l.y < canvasSize.h + 40)
           .map((l) => (
             <div
               key={l.id}
@@ -568,22 +597,22 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
                 left: l.x,
                 top: l.y,
                 transform: "translate(-50%, -100%)",
-                background: l.selected ? "rgba(124, 92, 255, 0.9)" : "rgba(17, 20, 27, 0.85)",
-                border: `1px solid ${l.status === "error" ? "#FF5C5C" : l.selected ? "#8F75FF" : "rgba(42, 49, 64, 0.9)"}`,
+                background: l.selected ? "var(--primary)" : "var(--surface-glass)",
+                border: `1px solid ${l.status === "error" ? "var(--error)" : l.selected ? "var(--primary-hover)" : "var(--border)"}`,
                 borderRadius: 6,
                 padding: "2px 7px",
                 fontSize: 10,
                 lineHeight: 1.3,
                 backdropFilter: "blur(6px)",
                 whiteSpace: "nowrap",
-                boxShadow: "0 4px 12px rgba(0,0,0,0.4)",
+                boxShadow: "var(--shadow-elevated)",
               }}
             >
-              <div style={{ fontWeight: 600, color: "#EDF0F5", display: "flex", alignItems: "center", gap: 4 }}>
+              <div style={{ fontWeight: 600, color: l.selected ? "#ffffff" : "var(--text-hi)", display: "flex", alignItems: "center", gap: 4 }}>
                 <span style={{ width: 6, height: 6, borderRadius: 99, background: l.accent, display: "inline-block" }} />
                 {l.name}
               </div>
-              <div className="mono" style={{ color: l.selected ? "#EDF0F5" : "#A3ACBD" }}>
+              <div className="mono" style={{ color: l.selected ? "#eef2ff" : "var(--text-mid)" }}>
                 {l.shape}
               </div>
             </div>
@@ -594,15 +623,17 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       <div
         style={{
           position: "absolute",
-          top: 12,
-          right: 12,
+          top: 10,
+          right: 10,
           display: "flex",
-          gap: 6,
-          background: "rgba(17, 20, 27, 0.84)",
+          flexWrap: "wrap",
+          gap: 4,
+          background: "var(--surface-glass)",
           padding: 4,
           borderRadius: 8,
           border: "1px solid var(--border)",
           backdropFilter: "blur(8px)",
+          maxWidth: "calc(100% - 20px)",
         }}
       >
         <button
@@ -644,13 +675,14 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
 
       {/* Bottom-left volumetric hint */}
       <div
+        className="hide-md"
         style={{
           position: "absolute",
           bottom: 10,
           left: 12,
           fontSize: 11,
           color: "var(--text-lo)",
-          background: "rgba(10, 12, 16, 0.72)",
+          background: "var(--surface-glass)",
           padding: "3px 8px",
           borderRadius: 6,
           border: "1px solid var(--border-subtle)",

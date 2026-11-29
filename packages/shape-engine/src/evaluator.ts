@@ -578,7 +578,7 @@ export function evaluateNode(
         if (lastInt !== null) {
           derivedParams.normalized_shape = lastInt;
           if (upstreamOwners[primaryPortId]) lockedParams.normalized_shape = upstreamOwners[primaryPortId];
-          paramsCount = 2 * lastInt;
+          paramsCount = desc.id === "rms_norm" ? lastInt : boolParam(params, "elementwise_affine", true) ? 2 * lastInt : 0;
         }
         outSpec = { ...inSpec };
         flopsCount = estimateSpatialElements(inSpec.dims) * 2;

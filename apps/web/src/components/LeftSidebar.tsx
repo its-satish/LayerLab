@@ -11,8 +11,9 @@ import type {
 } from "@layerlab/protocol";
 import { CatalogIndex, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS } from "../lib/theme";
-import type { ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
-import { AlertCircle, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Plus, Search, Star, Upload } from "lucide-react";
+import type { DatasetRecord, ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
+import { DatasetStudioPanel } from "./DatasetStudioPanel";
+import { AlertCircle, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Plus, Search, Star, Upload, X } from "lucide-react";
 
 export type RailTab = "catalog" | "outline" | "dataset" | "projects";
 
@@ -28,6 +29,13 @@ interface LeftSidebarProps {
   datasetDraft: DatasetDraft | null;
   taskCard: TaskCard | null;
   onSaveDraft: (draft: DatasetDraft) => void;
+  datasets: DatasetRecord[];
+  datasetLoading: boolean;
+  onCreateSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
+  onUploadDataset: (name: string, files: FileList, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
+  onDedupeDataset: (datasetId: string) => Promise<void>;
+  onBindDataset: (datasetId: string) => Promise<void>;
+  onOpenBaselines: () => void;
   projects: ProjectSummary[];
   activeProject: ProjectRecord | null;
   templates: TemplateSummary[];
@@ -36,6 +44,7 @@ interface LeftSidebarProps {
   onExportLayerLab: () => void;
   onImportLayerLab: (file: File) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
+  onClosePanel?: () => void;
 }
 
 const TASK_OPTIONS: Array<{ task: TaskKind; modality: Modality; layout: TensorLayout; defaultShape: Array<number | string> }> = [
@@ -59,6 +68,13 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   datasetDraft,
   taskCard,
   onSaveDraft,
+  datasets,
+  datasetLoading,
+  onCreateSampleDataset,
+  onUploadDataset,
+  onDedupeDataset,
+  onBindDataset,
+  onOpenBaselines,
   projects,
   activeProject,
   templates,
@@ -67,6 +83,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onExportLayerLab,
   onImportLayerLab,
   searchInputRef,
+  onClosePanel,
 }) => {
   const [query, setQuery] = useState("");
   const [taskFilter, setTaskFilter] = useState<"all" | "vision" | "text" | "tabular" | "audio">("all");
@@ -74,6 +91,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [favorites, setFavorites] = useState<Set<string>>(() => new Set(["conv2d", "linear", "multihead_attention", "residual_add"]));
   const [newProjName, setNewProjName] = useState("");
   const [newProjTpl, setNewProjTpl] = useState("resnet_block");
+  const [datasetMode, setDatasetMode] = useState<"studio" | "draft">("studio");
 
   // Local Dataset Draft form state
   const [draftForm, setDraftForm] = useState<DatasetDraft>(() =>
@@ -131,7 +149,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <aside className="left-panel" aria-label="Layer Catalog">
         <div className="panel-header">
           <span>Catalog ({filteredLayers.length})</span>
-          <span className="badge mono">v{catalogIndex.version}</span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span className="badge mono">v{catalogIndex.version}</span>
+            {onClosePanel && (
+              <button className="btn btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={onClosePanel} aria-label="Collapse sidebar">
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
         <div style={{ padding: "10px 10px 8px", borderBottom: "1px solid var(--border)", display: "grid", gap: 8 }}>
           <div style={{ position: "relative" }}>
@@ -226,7 +251,14 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <aside className="left-panel" aria-label="Structural Outline">
         <div className="panel-header">
           <span>Structural Outline</span>
-          <span className="badge mono">{topoNodes.length} nodes</span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span className="badge mono">{topoNodes.length} nodes</span>
+            {onClosePanel && (
+              <button className="btn btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={onClosePanel} aria-label="Collapse sidebar">
+                <X size={13} />
+              </button>
+            )}
+          </div>
         </div>
         <div className="panel-scroll" role="tree" aria-label="Graph topological outline">
           {topoNodes.map((n, idx) => {
@@ -279,16 +311,49 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   }
 
   if (activeTab === "dataset") {
+    const isBound = Boolean(activeProject?.dataset_id);
     return (
-      <aside className="left-panel" aria-label="Dataset Draft and Task Card">
+      <aside className="left-panel" aria-label="Dataset Studio and Draft">
         <div className="panel-header">
-          <span>Dataset Draft & Task Card</span>
-          <span className="badge" style={{ color: "var(--warn)" }}>Provisional</span>
+          <span>Dataset Studio & Task Card</span>
+          <div style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span className="badge" style={{ color: isBound ? "var(--success)" : "var(--warn)" }}>
+              {isBound ? "Bound" : "Provisional"}
+            </span>
+            {onClosePanel && (
+              <button className="btn btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={onClosePanel} aria-label="Collapse sidebar">
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+        <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border)" }}>
+          <div className="segmented" style={{ width: "100%" }}>
+            <button style={{ flex: 1 }} className={datasetMode === "studio" ? "active" : ""} onClick={() => setDatasetMode("studio")}>
+              Studio & Upload
+            </button>
+            <button style={{ flex: 1 }} className={datasetMode === "draft" ? "active" : ""} onClick={() => setDatasetMode("draft")}>
+              Draft Contract
+            </button>
+          </div>
         </div>
         <div className="panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ fontSize: 11.5, color: "var(--text-mid)" }}>
-            Soft gate (`FR-M10-10`): declare modality, task, input spec, and classes to lock your Input and Head before binding files.
-          </div>
+          {datasetMode === "studio" ? (
+            <DatasetStudioPanel
+              datasets={datasets}
+              activeProject={activeProject}
+              loading={datasetLoading}
+              onCreateSample={onCreateSampleDataset}
+              onUploadFiles={onUploadDataset}
+              onDedupe={onDedupeDataset}
+              onBindToProject={onBindDataset}
+              onOpenBaselines={onOpenBaselines}
+            />
+          ) : (
+            <>
+              <div style={{ fontSize: 11.5, color: "var(--text-mid)" }}>
+                Soft gate (`FR-M10-10`): declare modality, task, input spec, and classes to lock your Input and Head before binding files.
+              </div>
 
           <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>
             <span style={{ color: "var(--text-mid)" }}>Draft Name</span>
@@ -376,6 +441,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               </div>
             </div>
           )}
+            </>
+          )}
         </div>
       </aside>
     );
@@ -385,6 +452,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
     <aside className="left-panel" aria-label="Projects and .layerlab">
       <div className="panel-header">
         <span>Projects & Snapshots</span>
+        {onClosePanel && (
+          <button className="btn btn-ghost" style={{ height: 22, padding: "0 4px" }} onClick={onClosePanel} aria-label="Collapse sidebar">
+            <X size={13} />
+          </button>
+        )}
       </div>
       <div className="panel-scroll" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <div style={{ display: "grid", gap: 6, padding: 10, background: "var(--elevated)", borderRadius: 8, border: "1px solid var(--border)" }}>

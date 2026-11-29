@@ -8,26 +8,45 @@ import type {
 } from "@layerlab/protocol";
 import { CatalogIndex, dimAsInt, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS, formatCompactNumber } from "../lib/theme";
-import { api } from "../lib/api";
-import { AlertTriangle, CheckCircle2, Lock, Plus, Sliders, Sparkles, Unlock, Wand2 } from "lucide-react";
+import { api, type CodeEmitResponse, type ValidationLadderReport } from "../lib/api";
+import { CodePanel } from "./CodePanel";
+import { AlertTriangle, CheckCircle2, Code2, GitCompare, Lock, Plus, Sliders, Sparkles, Unlock, Wand2, X } from "lucide-react";
+
+export type RightPanelTab = "inspector" | "code" | "diff";
 
 interface InspectorPanelProps {
+  rightTab: RightPanelTab;
+  onChangeRightTab: (tab: RightPanelTab) => void;
+  onClosePanel?: () => void;
   node: GraphNode | null;
   desc: LayerDescriptor | null;
   nodeEval: NodeEvalResult | null;
   catalogIndex: CatalogIndex;
   taskCard: TaskCard | null;
+  emittedCode: CodeEmitResponse | null;
+  codeLoading: boolean;
+  diffText: string;
+  ladderReport: ValidationLadderReport | null;
+  onSelectNode: (nodeId: string) => void;
   onUpdateParam: (nodeId: string, paramName: string, value: unknown, affectsShape: boolean) => void;
   onUpdateNotes: (nodeId: string, notes: string) => void;
   onAppendNextLayer: (fromNodeId: string, nextDesc: LayerDescriptor) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+  rightTab,
+  onChangeRightTab,
+  onClosePanel,
   node,
   desc,
   nodeEval,
   catalogIndex,
   taskCard,
+  emittedCode,
+  codeLoading,
+  diffText,
+  ladderReport,
+  onSelectNode,
   onUpdateParam,
   onUpdateNotes,
   onAppendNextLayer,
@@ -49,12 +68,60 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       .slice(0, 8);
   }, [catalogIndex, primaryOut, taskCard]);
 
+  const panelTopBar = (
+    <div className="panel-header" style={{ padding: "6px 8px" }}>
+      <div className="segmented" style={{ padding: 1 }}>
+        <button
+          className={rightTab === "inspector" ? "active" : ""}
+          style={{ padding: "3px 8px", fontSize: 11.5 }}
+          onClick={() => onChangeRightTab("inspector")}
+        >
+          <Sliders size={12} /> Inspect
+        </button>
+        <button
+          className={rightTab === "code" ? "active" : ""}
+          style={{ padding: "3px 8px", fontSize: 11.5 }}
+          onClick={() => onChangeRightTab("code")}
+        >
+          <Code2 size={12} /> PyTorch
+        </button>
+        <button
+          className={rightTab === "diff" ? "active" : ""}
+          style={{ padding: "3px 8px", fontSize: 11.5 }}
+          onClick={() => onChangeRightTab("diff")}
+        >
+          <GitCompare size={12} /> Diff
+        </button>
+      </div>
+      {onClosePanel && (
+        <button className="btn btn-ghost" style={{ height: 24, padding: "0 5px" }} onClick={onClosePanel} aria-label="Collapse right panel">
+          <X size={13} />
+        </button>
+      )}
+    </div>
+  );
+
+  if (rightTab === "code" || rightTab === "diff") {
+    return (
+      <aside className="inspector-panel" aria-label="Code and Diff Viewer">
+        {panelTopBar}
+        <CodePanel
+          mode={rightTab}
+          emitted={emittedCode}
+          diffText={diffText}
+          selectedNodeId={node?.id ?? null}
+          ladderReport={ladderReport}
+          loading={codeLoading}
+          onSelectNode={onSelectNode}
+        />
+      </aside>
+    );
+  }
+
   if (!node || !desc) {
     return (
       <aside className="inspector-panel" aria-label="Node Inspector">
-        <div className="panel-header">
-          <span>Inspector</span>
-        </div>
+        {panelTopBar}
         <div className="panel-scroll" style={{ display: "grid", placeItems: "center", color: "var(--text-lo)", textAlign: "center" }}>
           <div>
             <Sliders size={22} style={{ marginBottom: 8, opacity: 0.6 }} />
@@ -101,9 +168,21 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   return (
     <aside className="inspector-panel" aria-label="Node Inspector">
-      <div className="panel-header">
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-          <span style={{ width: 8, height: 8, borderRadius: 99, background: accent }} />
+      {panelTopBar}
+      <div
+        style={{
+          padding: "8px 12px",
+          borderBottom: "1px solid var(--border-subtle)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 6,
+          fontSize: 12,
+          fontWeight: 600,
+        }}
+      >
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span style={{ width: 8, height: 8, borderRadius: 99, background: accent, flexShrink: 0 }} />
           {node.label || desc.name}
         </span>
         <span className="badge mono">{desc.pytorch_class}</span>

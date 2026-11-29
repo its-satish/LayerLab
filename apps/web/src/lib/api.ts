@@ -23,6 +23,8 @@ export interface ProjectRecord {
   owner_id: string;
   current_version_id: string;
   has_uncommitted_autosave: boolean;
+  dataset_id: string | null;
+  dataset_profile: DatasetProfile | null;
   dataset_draft: DatasetDraft | null;
   task_card: TaskCard | null;
   graph: GraphDocument;
@@ -36,6 +38,162 @@ export interface ProjectRecord {
   }>;
   created_at: string;
   updated_at: string;
+}
+
+export interface DatasetProfile {
+  dataset_id: string;
+  name: string;
+  modality: string;
+  task: string;
+  counts: { total: number; train: number; val: number; test: number };
+  classes: { num: number; multilabel: boolean; names: string[]; distribution: Record<string, number> };
+  input: { layout: string; shape: Array<number | string>; channels: number };
+  stats: Record<string, unknown>;
+  quality: { corrupt: number; corrupt_files: string[]; duplicates: number; leakage: number; imbalance_ratio: number };
+  splits: { strategy: string; seed: number; ratios: number[] };
+  feasibility: Array<{ rule: string; severity: string; message: string; recommendation: string }>;
+  preview: Array<{ id: string; rel_path: string; label: string | number; snippet?: string }>;
+  snapshot_hash: string;
+  status: string;
+  is_provisional: boolean;
+}
+
+export interface DatasetRecord {
+  id: string;
+  name: string;
+  modality: string;
+  task: string;
+  status: string;
+  profile: DatasetProfile;
+  preprocess: Record<string, unknown>;
+  snapshot_hash: string;
+  storage_path: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BaselineCandidate {
+  template_id: string;
+  name: string;
+  description: string;
+  rationale: string;
+  score: number;
+  node_count: number;
+  total_params: number;
+  total_flops: number;
+  l1_valid: boolean;
+  graph: GraphDocument;
+  dataset_draft: DatasetDraft;
+}
+
+export interface EvalReport {
+  task_type: "classification" | "regression";
+  count: number;
+  accuracy?: number;
+  top5_accuracy?: number;
+  macro_f1?: number;
+  micro_f1?: number;
+  ece?: number;
+  rmse?: number;
+  mae?: number;
+  r2?: number;
+  per_class?: Array<{ class_idx: number; class_name: string; precision: number; recall: number; f1: number; support: number }>;
+  confusion_matrix?: number[][];
+  class_names?: string[];
+  bootstrap_ci: { metric?: string; mean: number; ci_low: number; ci_high: number; resamples: number };
+  error_gallery: Array<{
+    index: number;
+    rel_path: string;
+    true_label: string;
+    pred_label: string;
+    correct: boolean;
+    confidence: number;
+    snippet: string;
+  }>;
+}
+
+export interface RunConfig {
+  device: string;
+  epochs: number;
+  batch_size: number;
+  optimizer: "adamw" | "adam" | "sgd";
+  lr: number;
+  scheduler: "cosine" | "linear" | "constant";
+  weight_decay: number;
+  amp: boolean;
+  grad_accum: number;
+  early_stop_patience: number;
+  seed: number;
+  determinism: boolean;
+  imbalance_mode: "none" | "class_weights" | "focal" | "label_smoothing";
+  loss: string;
+  simulate_oom: boolean;
+}
+
+export interface RunMetricPoint {
+  step: number;
+  epoch: number;
+  split: string;
+  loss: number;
+  lr: number;
+  throughput: number;
+  metrics: { val_loss: number; val_metric: number; val_metric_name: string; eta_sec: number };
+  ts: string;
+}
+
+export interface RunRecord {
+  id: string;
+  project_id: string;
+  version_id: string;
+  dataset_id: string | null;
+  snapshot_id: string | null;
+  config: RunConfig;
+  status: "queued" | "running" | "completed" | "failed" | "cancelled" | "interrupted" | "stale";
+  device: string;
+  started_at: string | null;
+  finished_at: string | null;
+  summary: {
+    error?: string;
+    logs?: string[];
+    oom_recoveries?: string[];
+    best_val_loss?: number;
+    final_batch_size?: number;
+    final_grad_accum?: number;
+    headline_metric?: number;
+    headline_name?: string;
+  } | null;
+  eval_report: EvalReport | null;
+  test_eval_count: number;
+  created_at: string;
+  metrics_history: RunMetricPoint[];
+  corrections: Array<{
+    id: string;
+    filename: string;
+    predicted_label: string;
+    corrected_label: string;
+    confidence: number;
+    notes: string;
+    created_at: string;
+  }>;
+}
+
+export interface TestBenchPrediction {
+  filename: string;
+  predicted_class: number;
+  predicted_label: string;
+  predicted_value: number;
+  confidence: number;
+  probs: number[];
+  latency_ms: number;
+  snippet: string;
+}
+
+export interface TestBenchResponse {
+  run_id: string;
+  modality: string;
+  count: number;
+  results: TestBenchPrediction[];
+  csv: string;
 }
 
 export interface TemplateSummary {
@@ -71,6 +229,68 @@ export interface L3ValidationReport {
   total_flops: number;
   duration_ms: number;
   errors: Array<{ node_id: string | null; error: string }>;
+}
+
+export interface ValidationLadderReport {
+  graph_hash: string;
+  target_tier: string;
+  highest_passed_tier: string;
+  passed: boolean;
+  blocked_reason?: string;
+  l1: { tier: "L1"; passed: boolean; graph_hash: string; eval: unknown };
+  l2: {
+    tier: "L2";
+    passed: boolean;
+    duration_ms: number;
+    ast_stats: Record<string, { lines: number; classes: number; functions: number; imports: number }>;
+    errors: Array<{ file: string; line: number | null; col: number | null; error: string }>;
+  };
+  l3: L3ValidationReport | null;
+  l4: {
+    tier: "L4";
+    passed: boolean;
+    seed: number;
+    batch_size: number;
+    output_shapes: number[][];
+    shape_diffs: Array<{ node_id: string; predicted_shape: number[] | null; actual_shape: number[]; matched: boolean }>;
+    mismatches: Array<{ node_id: string; predicted_shape: number[] | null; actual_shape: number[] }>;
+    errors: Array<{ node_id: string | null; error: string }>;
+  } | null;
+    l5: {
+      tier: "L5";
+      passed: boolean;
+      node_stats: Array<{
+        node_id: string;
+        dtype: string;
+        device: string;
+        finite: boolean;
+        min: number | null;
+        max: number | null;
+        mean: number | null;
+        std: number | null;
+      }>;
+      failures: Array<{ node_id: string | null; error: string }>;
+    } | null;
+    l6?: {
+      tier: "L6";
+      passed: boolean;
+      steps: Array<{ step: number; loss: number }>;
+      error: string | null;
+    } | null;
+  emitted_code: string;
+  node_line_spans: Record<
+    string,
+    { attr_name: string; init_line: number | null; forward_line: number | null; pytorch_class: string; status: string }
+  >;
+}
+
+export interface CodeEmitResponse {
+  class_name: string;
+  code: string;
+  preprocess_code: string;
+  train_code: string;
+  node_line_spans: ValidationLadderReport["node_line_spans"];
+  ir: Record<string, unknown>;
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
@@ -119,11 +339,53 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  validateL3: (body: { project_id?: string; version_id?: string; graph: GraphDocument; task_card: TaskCard | null }) =>
+  validateL3: (body: { project_id?: string; version_id?: string; graph: GraphDocument; task_card: TaskCard | null; dataset_draft?: DatasetDraft | null }) =>
     req<L3ValidationReport>("/api/validate/l3", {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  validateLadder: (body: {
+    project_id?: string;
+    version_id?: string;
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    dataset_draft?: DatasetDraft | null;
+    max_tier?: "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
+    smoke_steps?: number;
+  }) =>
+    req<ValidationLadderReport>("/api/validate/ladder", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  emitCode: (body: {
+    project_name: string;
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    dataset_draft?: DatasetDraft | null;
+  }) =>
+    req<CodeEmitResponse>("/api/codegen/emit", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  diffCode: (body: {
+    previous_code: string;
+    project_name: string;
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+  }) =>
+    req<{ current_code: string; diff: string }>("/api/codegen/diff", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  exportBundleBlob: async (projectId: string, runId?: string | null): Promise<Blob> => {
+    const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const res = await fetch(`/api/projects/${projectId}/export-bundle${qs}`, { method: "POST" });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`${res.status}: ${txt}`);
+    }
+    return await res.blob();
+  },
   solveInverse: (body: {
     layer_kind: "conv2d" | "pool2d" | "conv_transpose2d";
     in_h: number;
@@ -135,4 +397,57 @@ export const api = {
     current_padding: [number, number];
     current_dilation: [number, number];
   }) => req<InverseSolveResult>("/api/solve/inverse", { method: "POST", body: JSON.stringify(body) }),
+
+  // Phase 3: Datasets, Baselines, Training, Eval, Test Bench
+  listDatasets: () => req<DatasetRecord[]>("/api/datasets"),
+  createSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") =>
+    req<DatasetRecord>("/api/datasets/sample", { method: "POST", body: JSON.stringify({ kind }) }),
+  uploadDataset: async (formData: FormData): Promise<DatasetRecord> => {
+    const res = await fetch("/api/datasets/upload", { method: "POST", body: formData });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    return (await res.json()) as DatasetRecord;
+  },
+  reprofileDataset: (datasetId: string, body: { dedupe?: boolean; split_strategy?: string; target_image_size?: number; max_seq_len?: number }) =>
+    req<DatasetRecord>(`/api/datasets/${datasetId}/profile`, { method: "POST", body: JSON.stringify(body) }),
+  bindDataset: (projectId: string, datasetId: string, allowCrossTask = false) =>
+    req<{
+      blocked_requires_fork: boolean;
+      reason?: string;
+      fixes_applied?: Array<{ node_id: string; kind: string; detail: string }>;
+      l1_valid?: boolean;
+      stale_runs_marked?: boolean;
+      project: ProjectRecord;
+    }>(`/api/projects/${projectId}/bind-dataset`, {
+      method: "POST",
+      body: JSON.stringify({ dataset_id: datasetId, allow_cross_task: allowCrossTask }),
+    }),
+  getBaselines: (projectId: string) => req<BaselineCandidate[]>(`/api/projects/${projectId}/baselines`),
+  estimateVram: (body: { graph: GraphDocument; task_card: TaskCard | null; batch_size: number; amp: boolean }) =>
+    req<{ estimated_vram_mb: number; device_budget_mb: number; suggested_batch_size: number; over_budget: boolean }>(
+      "/api/runs/vram-estimate",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
+  startRun: (projectId: string, config: RunConfig) =>
+    req<RunRecord>("/api/runs", { method: "POST", body: JSON.stringify({ project_id: projectId, config }) }),
+  listRuns: (projectId: string) => req<RunRecord[]>(`/api/runs?project_id=${encodeURIComponent(projectId)}`),
+  getRun: (runId: string) => req<RunRecord>(`/api/runs/${runId}`),
+  stopRun: (runId: string) => req<RunRecord>(`/api/runs/${runId}/stop`, { method: "POST" }),
+  evaluateTest: (runId: string) =>
+    req<{ run_id: string; split: string; test_eval_count: number; holdout_locked: boolean; holdout_warning: string | null; report: EvalReport }>(
+      `/api/runs/${runId}/evaluate-test`,
+      { method: "POST" }
+    ),
+  predictTestBench: async (runId: string, files: File[]): Promise<TestBenchResponse> => {
+    const fd = new FormData();
+    files.forEach((f) => fd.append("files", f, f.name));
+    const res = await fetch(`/api/testbench/${runId}/predict`, { method: "POST", body: fd });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    return (await res.json()) as TestBenchResponse;
+  },
+  quickTestBench: (runId: string, body: { text?: string; features?: number[] }) =>
+    req<TestBenchResponse>(`/api/testbench/${runId}/quick`, { method: "POST", body: JSON.stringify(body) }),
+  addCorrection: (
+    runId: string,
+    body: { filename: string; predicted_label: string; corrected_label: string; confidence: number; notes?: string }
+  ) => req(`/api/testbench/${runId}/corrections`, { method: "POST", body: JSON.stringify(body) }),
 };

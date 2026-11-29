@@ -46512,7 +46512,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 35488,
+        "total_params": 35424,
         "total_flops": 135168,
         "issue_codes": [],
         "outputs": {
@@ -46570,7 +46570,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 128,
+            "params_count": 64,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -46712,7 +46712,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 103712,
+        "total_params": 103584,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -46770,7 +46770,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -46912,7 +46912,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 338464,
+        "total_params": 338208,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -46970,7 +46970,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -47112,7 +47112,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 70944,
+        "total_params": 70816,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -47170,7 +47170,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -47312,7 +47312,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 207392,
+        "total_params": 207136,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -47370,7 +47370,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -47512,7 +47512,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 676896,
+        "total_params": 676384,
         "total_flops": 1081344,
         "issue_codes": [],
         "outputs": {
@@ -47570,7 +47570,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 1024,
+            "params_count": 512,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -47712,7 +47712,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 27168,
+        "total_params": 27104,
         "total_flops": 135168,
         "issue_codes": [],
         "outputs": {
@@ -47770,7 +47770,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 128,
+            "params_count": 64,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -47912,7 +47912,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 78880,
+        "total_params": 78752,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -47970,7 +47970,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -48112,7 +48112,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 256032,
+        "total_params": 255776,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -48170,7 +48170,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -48312,7 +48312,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 54304,
+        "total_params": 54176,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -48370,7 +48370,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -48512,7 +48512,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 157728,
+        "total_params": 157472,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -48570,7 +48570,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -48712,7 +48712,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 512032,
+        "total_params": 511520,
         "total_flops": 1081344,
         "issue_codes": [],
         "outputs": {
@@ -48770,7 +48770,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 1024,
+            "params_count": 512,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -48912,7 +48912,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 10528,
+        "total_params": 10464,
         "total_flops": 135168,
         "issue_codes": [],
         "outputs": {
@@ -48970,7 +48970,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 128,
+            "params_count": 64,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -49112,7 +49112,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 29216,
+        "total_params": 29088,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -49170,7 +49170,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -49312,7 +49312,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 91168,
+        "total_params": 90912,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -49370,7 +49370,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -49512,7 +49512,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 21024,
+        "total_params": 20896,
         "total_flops": 270336,
         "issue_codes": [],
         "outputs": {
@@ -49570,7 +49570,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 256,
+            "params_count": 128,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -49712,7 +49712,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 58400,
+        "total_params": 58144,
         "total_flops": 540672,
         "issue_codes": [],
         "outputs": {
@@ -49770,7 +49770,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 512,
+            "params_count": 256,
             "outputs": {
               "out": {
                 "dtype": "float32",
@@ -49912,7 +49912,7 @@
           "n2",
           "n3"
         ],
-        "total_params": 182304,
+        "total_params": 181792,
         "total_flops": 1081344,
         "issue_codes": [],
         "outputs": {
@@ -49970,7 +49970,7 @@
           },
           "n2": {
             "status": "valid",
-            "params_count": 1024,
+            "params_count": 512,
             "outputs": {
               "out": {
                 "dtype": "float32",

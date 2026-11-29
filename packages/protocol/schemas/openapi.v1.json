@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LayerLab API",
-    "description": "Local-first visual neural-architecture studio API (P0+P1)",
-    "version": "0.1.0"
+    "description": "Local-first visual neural-architecture studio API (P0+P1+P2+P3)",
+    "version": "0.3.0"
   },
   "paths": {
     "/api/health": {
@@ -566,6 +566,46 @@
         }
       }
     },
+    "/api/validate/l2": {
+      "post": {
+        "summary": "Validate L2",
+        "operationId": "validate_l2_api_validate_l2_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Validate L2 Api Validate L2 Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/validate/l3": {
       "post": {
         "summary": "Validate L3",
@@ -590,6 +630,179 @@
                   "type": "object",
                   "title": "Response Validate L3 Api Validate L3 Post"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/validate/ladder": {
+      "post": {
+        "summary": "Validate Ladder",
+        "operationId": "validate_ladder_api_validate_ladder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValidateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Validate Ladder Api Validate Ladder Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/codegen/emit": {
+      "post": {
+        "summary": "Codegen Emit",
+        "operationId": "codegen_emit_api_codegen_emit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeEmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Codegen Emit Api Codegen Emit Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/codegen/diff": {
+      "post": {
+        "summary": "Codegen Diff",
+        "operationId": "codegen_diff_api_codegen_diff_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeDiffRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Codegen Diff Api Codegen Diff Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/export-bundle": {
+      "post": {
+        "summary": "Export Bundle",
+        "operationId": "export_bundle_api_projects__project_id__export_bundle_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -689,10 +902,941 @@
           }
         }
       }
+    },
+    "/api/datasets": {
+      "get": {
+        "summary": "List Datasets",
+        "operationId": "list_datasets_api_datasets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response List Datasets Api Datasets Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/datasets/sample": {
+      "post": {
+        "summary": "Create Sample Ds",
+        "operationId": "create_sample_ds_api_datasets_sample_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SampleDatasetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Create Sample Ds Api Datasets Sample Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/datasets/upload": {
+      "post": {
+        "summary": "Upload Dataset",
+        "operationId": "upload_dataset_api_datasets_upload_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_dataset_api_datasets_upload_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Upload Dataset Api Datasets Upload Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/datasets/{dataset_id}": {
+      "get": {
+        "summary": "Get Dataset",
+        "operationId": "get_dataset_api_datasets__dataset_id__get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Dataset Api Datasets  Dataset Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Dataset",
+        "operationId": "delete_dataset_api_datasets__dataset_id__delete",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Dataset Api Datasets  Dataset Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/datasets/{dataset_id}/profile": {
+      "post": {
+        "summary": "Profile Dataset",
+        "operationId": "profile_dataset_api_datasets__dataset_id__profile_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReprofileDatasetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Profile Dataset Api Datasets  Dataset Id  Profile Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/bind-dataset": {
+      "post": {
+        "summary": "Bind Project Dataset",
+        "operationId": "bind_project_dataset_api_projects__project_id__bind_dataset_post",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindDatasetRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Bind Project Dataset Api Projects  Project Id  Bind Dataset Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/projects/{project_id}/baselines": {
+      "get": {
+        "summary": "Get Project Baselines",
+        "operationId": "get_project_baselines_api_projects__project_id__baselines_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response Get Project Baselines Api Projects  Project Id  Baselines Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/vram-estimate": {
+      "post": {
+        "summary": "Vram Estimate",
+        "operationId": "vram_estimate_api_runs_vram_estimate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VramEstimateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Vram Estimate Api Runs Vram Estimate Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs": {
+      "post": {
+        "summary": "Start Run",
+        "operationId": "start_run_api_runs_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Start Run Api Runs Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "summary": "List Runs",
+        "operationId": "list_runs_api_runs_get",
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Runs Api Runs Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}": {
+      "get": {
+        "summary": "Get Run",
+        "operationId": "get_run_api_runs__run_id__get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Get Run Api Runs  Run Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/stop": {
+      "post": {
+        "summary": "Stop Run",
+        "operationId": "stop_run_api_runs__run_id__stop_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Stop Run Api Runs  Run Id  Stop Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runs/{run_id}/evaluate-test": {
+      "post": {
+        "summary": "Evaluate Test",
+        "operationId": "evaluate_test_api_runs__run_id__evaluate_test_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Evaluate Test Api Runs  Run Id  Evaluate Test Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testbench/{run_id}/predict": {
+      "post": {
+        "summary": "Testbench Predict",
+        "operationId": "testbench_predict_api_testbench__run_id__predict_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_testbench_predict_api_testbench__run_id__predict_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Testbench Predict Api Testbench  Run Id  Predict Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testbench/{run_id}/quick": {
+      "post": {
+        "summary": "Testbench Quick",
+        "operationId": "testbench_quick_api_testbench__run_id__quick_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestBenchQuickRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Testbench Quick Api Testbench  Run Id  Quick Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/testbench/{run_id}/corrections": {
+      "post": {
+        "summary": "Testbench Add Correction",
+        "operationId": "testbench_add_correction_api_testbench__run_id__corrections_post",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestBenchCorrectionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Testbench Add Correction Api Testbench  Run Id  Corrections Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "BindDatasetRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "allow_cross_task": {
+            "type": "boolean",
+            "title": "Allow Cross Task",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id"
+        ],
+        "title": "BindDatasetRequest"
+      },
+      "Body_testbench_predict_api_testbench__run_id__predict_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_testbench_predict_api_testbench__run_id__predict_post"
+      },
+      "Body_upload_dataset_api_datasets_upload_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "default": "Uploaded Dataset"
+          },
+          "override_modality": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Modality"
+          },
+          "override_task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Task"
+          },
+          "split_strategy": {
+            "type": "string",
+            "title": "Split Strategy",
+            "default": "stratified"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "default": 42
+          },
+          "target_image_size": {
+            "type": "integer",
+            "title": "Target Image Size",
+            "default": 48
+          },
+          "max_seq_len": {
+            "type": "integer",
+            "title": "Max Seq Len",
+            "default": 64
+          },
+          "label_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label Column"
+          },
+          "text_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Column"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_dataset_api_datasets_upload_post"
+      },
+      "CodeDiffRequest": {
+        "properties": {
+          "previous_code": {
+            "type": "string",
+            "title": "Previous Code"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/GraphDocumentModel"
+          },
+          "task_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskCardModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_name": {
+            "type": "string",
+            "title": "Project Name",
+            "default": "LayerLab Architecture"
+          }
+        },
+        "type": "object",
+        "required": [
+          "previous_code",
+          "graph"
+        ],
+        "title": "CodeDiffRequest"
+      },
+      "CodeEmitRequest": {
+        "properties": {
+          "project_name": {
+            "type": "string",
+            "title": "Project Name",
+            "default": "LayerLab Architecture"
+          },
+          "class_name": {
+            "type": "string",
+            "title": "Class Name",
+            "default": "LayerLabModel"
+          },
+          "graph": {
+            "$ref": "#/components/schemas/GraphDocumentModel"
+          },
+          "task_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskCardModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dataset_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetDraftModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "title": "CodeEmitRequest"
+      },
       "DatasetDraftModel": {
         "properties": {
           "dataset_id": {
@@ -1333,6 +2477,222 @@
         "type": "object",
         "title": "ProjectUpdateRequest"
       },
+      "ReprofileDatasetRequest": {
+        "properties": {
+          "override_modality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "text",
+                  "tabular"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Modality"
+          },
+          "override_task": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "image_classification",
+                  "text_classification",
+                  "tabular_classification",
+                  "tabular_regression"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Override Task"
+          },
+          "split_strategy": {
+            "type": "string",
+            "enum": [
+              "stratified",
+              "grouped",
+              "temporal",
+              "random"
+            ],
+            "title": "Split Strategy",
+            "default": "stratified"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "default": 42
+          },
+          "target_image_size": {
+            "type": "integer",
+            "maximum": 512.0,
+            "minimum": 16.0,
+            "title": "Target Image Size",
+            "default": 48
+          },
+          "max_seq_len": {
+            "type": "integer",
+            "maximum": 1024.0,
+            "minimum": 8.0,
+            "title": "Max Seq Len",
+            "default": 64
+          },
+          "dedupe": {
+            "type": "boolean",
+            "title": "Dedupe",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ReprofileDatasetRequest"
+      },
+      "RunConfigModel": {
+        "properties": {
+          "device": {
+            "type": "string",
+            "title": "Device",
+            "default": "auto"
+          },
+          "epochs": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "Epochs",
+            "default": 3
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 512.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "default": 16
+          },
+          "optimizer": {
+            "type": "string",
+            "enum": [
+              "adamw",
+              "adam",
+              "sgd"
+            ],
+            "title": "Optimizer",
+            "default": "adamw"
+          },
+          "lr": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Lr",
+            "default": 0.002
+          },
+          "scheduler": {
+            "type": "string",
+            "enum": [
+              "cosine",
+              "linear",
+              "constant"
+            ],
+            "title": "Scheduler",
+            "default": "cosine"
+          },
+          "weight_decay": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Weight Decay",
+            "default": 0.01
+          },
+          "amp": {
+            "type": "boolean",
+            "title": "Amp",
+            "default": false
+          },
+          "grad_accum": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Grad Accum",
+            "default": 1
+          },
+          "early_stop_patience": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Early Stop Patience",
+            "default": 5
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed",
+            "default": 42
+          },
+          "determinism": {
+            "type": "boolean",
+            "title": "Determinism",
+            "default": true
+          },
+          "imbalance_mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "class_weights",
+              "focal",
+              "label_smoothing"
+            ],
+            "title": "Imbalance Mode",
+            "default": "none"
+          },
+          "loss": {
+            "type": "string",
+            "title": "Loss",
+            "default": "cross_entropy"
+          },
+          "simulate_oom": {
+            "type": "boolean",
+            "title": "Simulate Oom",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "RunConfigModel"
+      },
+      "SampleDatasetRequest": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "vision_shapes",
+              "text_topics",
+              "tabular_synth",
+              "tabular_reg_synth"
+            ],
+            "title": "Kind",
+            "default": "vision_shapes"
+          }
+        },
+        "type": "object",
+        "title": "SampleDatasetRequest"
+      },
+      "StartRunRequest": {
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "title": "Project Id"
+          },
+          "config": {
+            "$ref": "#/components/schemas/RunConfigModel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "project_id"
+        ],
+        "title": "StartRunRequest"
+      },
       "TaskCardModel": {
         "properties": {
           "task": {
@@ -1397,6 +2757,70 @@
         ],
         "title": "TaskCardModel"
       },
+      "TestBenchCorrectionRequest": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "predicted_label": {
+            "type": "string",
+            "title": "Predicted Label"
+          },
+          "corrected_label": {
+            "type": "string",
+            "title": "Corrected Label"
+          },
+          "confidence": {
+            "type": "number",
+            "title": "Confidence",
+            "default": 0.0
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "predicted_label",
+          "corrected_label"
+        ],
+        "title": "TestBenchCorrectionRequest"
+      },
+      "TestBenchQuickRequest": {
+        "properties": {
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "features": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Features"
+          }
+        },
+        "type": "object",
+        "title": "TestBenchQuickRequest"
+      },
       "ValidateRequest": {
         "properties": {
           "project_id": {
@@ -1433,6 +2857,36 @@
                 "type": "null"
               }
             ]
+          },
+          "dataset_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetDraftModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "max_tier": {
+            "type": "string",
+            "enum": [
+              "L1",
+              "L2",
+              "L3",
+              "L4",
+              "L5",
+              "L6"
+            ],
+            "title": "Max Tier",
+            "default": "L5"
+          },
+          "smoke_steps": {
+            "type": "integer",
+            "maximum": 3.0,
+            "minimum": 1.0,
+            "title": "Smoke Steps",
+            "default": 2
           }
         },
         "type": "object",
@@ -1507,6 +2961,40 @@
           "graph"
         ],
         "title": "VersionSnapshotRequest"
+      },
+      "VramEstimateRequest": {
+        "properties": {
+          "graph": {
+            "$ref": "#/components/schemas/GraphDocumentModel"
+          },
+          "task_card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskCardModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "batch_size": {
+            "type": "integer",
+            "maximum": 512.0,
+            "minimum": 1.0,
+            "title": "Batch Size",
+            "default": 16
+          },
+          "amp": {
+            "type": "boolean",
+            "title": "Amp",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "graph"
+        ],
+        "title": "VramEstimateRequest"
       }
     }
   }

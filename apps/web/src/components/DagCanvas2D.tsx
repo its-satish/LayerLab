@@ -51,14 +51,15 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
   const engine = useMemo(() => new IncrementalShapeEngine(), []);
 
   // Measure container for AABB viewport culling (FR-M01-12)
-  const measuredRef = useCallback((el: HTMLDivElement | null) => {
-    containerRef.current = el;
+  React.useEffect(() => {
+    const el = containerRef.current;
     if (!el) return;
     setViewportSize({ w: el.clientWidth, h: el.clientHeight });
     const ro = new ResizeObserver(() => {
       setViewportSize({ w: el.clientWidth, h: el.clientHeight });
     });
     ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
   const nodeMap = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes]);
@@ -167,7 +168,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
 
   return (
     <div
-      ref={measuredRef}
+      ref={containerRef}
       className="dag-canvas"
       tabIndex={0}
       onKeyDown={(e) => {
@@ -475,11 +476,12 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
           display: "flex",
           alignItems: "center",
           gap: 6,
-          background: "rgba(17, 20, 27, 0.85)",
+          background: "var(--surface-glass)",
           border: "1px solid var(--border)",
           borderRadius: 8,
           padding: "4px 8px",
           backdropFilter: "blur(8px)",
+          boxShadow: "var(--shadow-elevated)",
         }}
       >
         <span className="mono" style={{ fontSize: 11, color: "var(--text-mid)", marginRight: 4 }}>

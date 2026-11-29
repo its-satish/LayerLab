@@ -109,6 +109,24 @@ class ValidateRequest(BaseModel):
     version_id: str | None = None
     graph: GraphDocumentModel
     task_card: TaskCardModel | None = None
+    dataset_draft: DatasetDraftModel | None = None
+    max_tier: Literal["L1", "L2", "L3", "L4", "L5", "L6"] = "L5"
+    smoke_steps: int = Field(default=2, ge=1, le=3)
+
+
+class CodeEmitRequest(BaseModel):
+    project_name: str = "LayerLab Architecture"
+    class_name: str = "LayerLabModel"
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    dataset_draft: DatasetDraftModel | None = None
+
+
+class CodeDiffRequest(BaseModel):
+    previous_code: str
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    project_name: str = "LayerLab Architecture"
 
 
 class InverseSolveRequestModel(BaseModel):
@@ -133,3 +151,65 @@ class LayerLabProjectFile(BaseModel):
     graph: GraphDocumentModel
     created_at: str
     updated_at: str
+
+
+class SampleDatasetRequest(BaseModel):
+    kind: Literal["vision_shapes", "text_topics", "tabular_synth", "tabular_reg_synth"] = "vision_shapes"
+
+
+class ReprofileDatasetRequest(BaseModel):
+    override_modality: Literal["image", "text", "tabular"] | None = None
+    override_task: Literal["image_classification", "text_classification", "tabular_classification", "tabular_regression"] | None = None
+    split_strategy: Literal["stratified", "grouped", "temporal", "random"] = "stratified"
+    seed: int = 42
+    target_image_size: int = Field(default=48, ge=16, le=512)
+    max_seq_len: int = Field(default=64, ge=8, le=1024)
+    dedupe: bool = False
+
+
+class BindDatasetRequest(BaseModel):
+    dataset_id: str
+    allow_cross_task: bool = False
+
+
+class RunConfigModel(BaseModel):
+    device: str = "auto"
+    epochs: int = Field(default=3, ge=1, le=200)
+    batch_size: int = Field(default=16, ge=1, le=512)
+    optimizer: Literal["adamw", "adam", "sgd"] = "adamw"
+    lr: float = Field(default=0.002, gt=0.0, le=1.0)
+    scheduler: Literal["cosine", "linear", "constant"] = "cosine"
+    weight_decay: float = Field(default=0.01, ge=0.0, le=1.0)
+    amp: bool = False
+    grad_accum: int = Field(default=1, ge=1, le=64)
+    early_stop_patience: int = Field(default=5, ge=0, le=50)
+    seed: int = 42
+    determinism: bool = True
+    imbalance_mode: Literal["none", "class_weights", "focal", "label_smoothing"] = "none"
+    loss: str = "cross_entropy"
+    simulate_oom: bool = False
+
+
+class StartRunRequest(BaseModel):
+    project_id: str
+    config: RunConfigModel = Field(default_factory=RunConfigModel)
+
+
+class VramEstimateRequest(BaseModel):
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    batch_size: int = Field(default=16, ge=1, le=512)
+    amp: bool = False
+
+
+class TestBenchQuickRequest(BaseModel):
+    text: str | None = None
+    features: list[float] | None = None
+
+
+class TestBenchCorrectionRequest(BaseModel):
+    filename: str
+    predicted_label: str
+    corrected_label: str
+    confidence: float = 0.0
+    notes: str = ""

@@ -69,17 +69,6 @@ button {
   }
 }
 
-@keyframes edgeDraw {
-  from {
-    stroke-dashoffset: 60;
-    opacity: 0.4;
-  }
-  to {
-    stroke-dashoffset: 0;
-    opacity: 0.82;
-  }
-}
-
 @keyframes portPulse {
   0%, 100% {
     box-shadow: 0 0 0 0 rgba(61, 220, 151, 0.55);
@@ -91,9 +80,10 @@ button {
 
 .studio-shell {
   display: grid;
-  grid-template-rows: 48px 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   background: var(--bg);
 }
 
@@ -101,8 +91,10 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--sp-3);
-  padding: 0 var(--sp-3);
+  flex-wrap: wrap;
+  min-height: 48px;
+  gap: 6px 10px;
+  padding: 6px var(--sp-3);
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   z-index: 30;
@@ -111,7 +103,8 @@ button {
 .topbar-group {
   display: flex;
   align-items: center;
-  gap: var(--sp-2);
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -123,7 +116,8 @@ button {
   font-size: 14px;
   letter-spacing: -0.02em;
   color: var(--text-hi);
-  padding-right: var(--sp-2);
+  padding-right: 4px;
+  flex-shrink: 0;
 }
 
 .brand-mark {
@@ -140,9 +134,9 @@ button {
 .btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 29px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--elevated);
@@ -151,6 +145,7 @@ button {
   font-weight: 500;
   transition: background var(--dur-hover) ease-out, border-color var(--dur-hover) ease-out;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn:hover:not(:disabled) {
@@ -191,37 +186,41 @@ button {
   border-radius: var(--radius-sm);
   background: var(--bg);
   border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .segmented button {
   border: none;
   background: transparent;
   color: var(--text-mid);
-  padding: 3px 10px;
+  padding: 3px 9px;
   border-radius: 4px;
   font-size: 12px;
   font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  white-space: nowrap;
 }
 
 .segmented button.active {
   background: var(--elevated);
   color: var(--text-hi);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
 }
 
 .status-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 99px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   border: 1px solid var(--border);
   background: var(--elevated);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .status-chip.valid {
@@ -244,10 +243,11 @@ button {
   min-height: 0;
   min-width: 0;
   position: relative;
+  overflow: hidden;
 }
 
 .icon-rail {
-  width: 48px;
+  width: 46px;
   flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
@@ -256,11 +256,12 @@ button {
   align-items: center;
   padding: var(--sp-2) 0;
   gap: var(--sp-1);
+  z-index: 26;
 }
 
 .rail-btn {
-  width: 36px;
-  height: 36px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -277,18 +278,19 @@ button {
 
 .rail-btn.active {
   background: var(--primary-glow);
-  color: var(--primary-hover);
+  color: var(--primary);
   border-color: rgba(124, 92, 255, 0.4);
 }
 
 .left-panel {
-  width: 300px;
+  width: clamp(235px, 21vw, 305px);
   flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  z-index: 24;
 }
 
 .center-stack {
@@ -297,6 +299,7 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .viewport-area {
@@ -306,20 +309,22 @@ button {
   display: flex;
   position: relative;
   background: var(--bg);
+  overflow: hidden;
 }
 
 .inspector-panel {
-  width: 340px;
+  width: clamp(265px, 24vw, 370px);
   flex-shrink: 0;
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  z-index: 24;
 }
 
 .bottom-drawer {
-  height: 205px;
+  height: clamp(165px, 24vh, 235px);
   flex-shrink: 0;
   background: var(--surface);
   border-top: 1px solid var(--border);
@@ -328,17 +333,40 @@ button {
   min-height: 0;
 }
 
+.drawer-toolbar {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 5px 10px;
+  background: var(--surface);
+  flex-shrink: 0;
+}
+
+.drawer-tab-group,
+.drawer-action-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+}
+
 .panel-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-mid);
+  flex-shrink: 0;
 }
 
 .panel-scroll {
@@ -375,12 +403,15 @@ button {
   background: var(--hover);
   color: var(--text-mid);
   border: 1px solid var(--border-subtle);
+  white-space: nowrap;
 }
 
 /* 2D DAG Canvas */
 .dag-canvas {
   position: relative;
   flex: 1;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
   background-color: var(--bg);
   background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
@@ -463,4 +494,39 @@ button {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1260px) {
+  .hide-md {
+    display: none !important;
+  }
+}
+
+@media (max-width: 1020px) {
+  .viewport-area.split-mode {
+    flex-direction: column;
+  }
+  .left-panel {
+    position: absolute;
+    left: 46px;
+    top: 0;
+    bottom: 0;
+    width: min(300px, calc(100vw - 56px));
+    box-shadow: var(--shadow-elevated);
+  }
+  .inspector-panel {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: min(350px, calc(100vw - 56px));
+    box-shadow: var(--shadow-elevated);
+  }
+}
+
+@media (max-height: 700px) {
+  .bottom-drawer {
+    height: clamp(140px, 26vh, 185px);
+  }
 }

@@ -61,6 +61,8 @@ class ProjectDatabase:
                     current_version_id TEXT,
                     dataset_draft_json TEXT,
                     task_card_json TEXT,
+                    dataset_id TEXT,
+                    dataset_profile_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -83,8 +85,76 @@ class ProjectDatabase:
                     report_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS datasets (
+                    id TEXT PRIMARY KEY,
+                    owner_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    modality TEXT NOT NULL,
+                    task TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    profile_json TEXT NOT NULL,
+                    preprocess_json TEXT NOT NULL,
+                    snapshot_hash TEXT NOT NULL,
+                    storage_path TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS dataset_snapshots (
+                    id TEXT PRIMARY KEY,
+                    dataset_id TEXT NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+                    manifest_hash TEXT NOT NULL,
+                    manifest_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS runs (
+                    id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    version_id TEXT NOT NULL,
+                    dataset_id TEXT,
+                    snapshot_id TEXT,
+                    config_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    device TEXT NOT NULL,
+                    pid INTEGER,
+                    started_at TEXT,
+                    finished_at TEXT,
+                    summary_json TEXT,
+                    eval_json TEXT,
+                    test_eval_count INTEGER NOT NULL DEFAULT 0,
+                    artifact_dir TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS run_metrics (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    step INTEGER NOT NULL,
+                    epoch INTEGER NOT NULL,
+                    split TEXT NOT NULL,
+                    loss REAL NOT NULL,
+                    lr REAL NOT NULL,
+                    throughput REAL NOT NULL DEFAULT 0.0,
+                    metrics_json TEXT NOT NULL,
+                    ts TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS testbench_corrections (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    filename TEXT NOT NULL,
+                    predicted_label TEXT NOT NULL,
+                    corrected_label TEXT NOT NULL,
+                    confidence REAL NOT NULL,
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
+            if "dataset_id" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN dataset_id TEXT")
+            if "dataset_profile_json" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN dataset_profile_json TEXT")
+            # Crash recovery (FR-M14-10): mark orphaned in-flight runs interrupted on startup
+            conn.execute("UPDATE runs SET status = 'interrupted' WHERE status IN ('running', 'queued')")
 
     def _seed_defaults(self) -> None:
         with self._conn() as conn:
@@ -159,6 +229,8 @@ class ProjectDatabase:
             "owner_id": row["owner_id"],
             "current_version_id": row["current_version_id"],
             "has_uncommitted_autosave": bool(ver and ver["draft_graph_json"] is not None),
+            "dataset_id": row["dataset_id"],
+            "dataset_profile": json.loads(row["dataset_profile_json"]) if row["dataset_profile_json"] else None,
             "dataset_draft": json.loads(row["dataset_draft_json"]) if row["dataset_draft_json"] else None,
             "task_card": json.loads(row["task_card_json"]) if row["task_card_json"] else None,
             "graph": active_graph,
@@ -313,3 +385,287 @@ class ProjectDatabase:
                 }
                 for r in rows
             ]
+
+    # ── Phase 3: Datasets, Snapshots, Runs, Metrics, Corrections ──
+
+    @property
+    def data_dir(self) -> Path:
+        return self.db_path.parent
+
+    def save_dataset(
+        self,
+        dataset_id: str,
+        name: str,
+        modality: str,
+        task: str,
+        status: str,
+        profile: dict[str, Any],
+        preprocess: dict[str, Any],
+        snapshot_hash: str,
+        storage_path: str,
+        manifest: dict[str, Any],
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        snap_id = f"snap_{uuid.uuid4().hex[:10]}"
+        with self._conn() as conn:
+            existing = conn.execute("SELECT id, created_at FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE datasets
+                    SET name = ?, modality = ?, task = ?, status = ?, profile_json = ?, preprocess_json = ?,
+                        snapshot_hash = ?, storage_path = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (name, modality, task, status, json.dumps(profile), json.dumps(preprocess), snapshot_hash, storage_path, now, dataset_id),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO datasets (id, owner_id, name, modality, task, status, profile_json, preprocess_json, snapshot_hash, storage_path, created_at, updated_at)
+                    VALUES (?, 'user_local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (dataset_id, name, modality, task, status, json.dumps(profile), json.dumps(preprocess), snapshot_hash, storage_path, now, now),
+                )
+            conn.execute(
+                "INSERT INTO dataset_snapshots (id, dataset_id, manifest_hash, manifest_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (snap_id, dataset_id, snapshot_hash, json.dumps(manifest), now),
+            )
+        return self.get_dataset(dataset_id)  # type: ignore[return-value]
+
+    def list_datasets(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM datasets ORDER BY updated_at DESC").fetchall()
+            out = []
+            for r in rows:
+                out.append({
+                    "id": r["id"],
+                    "name": r["name"],
+                    "modality": r["modality"],
+                    "task": r["task"],
+                    "status": r["status"],
+                    "profile": json.loads(r["profile_json"]),
+                    "preprocess": json.loads(r["preprocess_json"]),
+                    "snapshot_hash": r["snapshot_hash"],
+                    "storage_path": r["storage_path"],
+                    "created_at": r["created_at"],
+                    "updated_at": r["updated_at"],
+                })
+            return out
+
+    def get_dataset(self, dataset_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+            if r is None:
+                return None
+            snap = conn.execute(
+                "SELECT id, manifest_hash, manifest_json, created_at FROM dataset_snapshots WHERE dataset_id = ? ORDER BY created_at DESC LIMIT 1",
+                (dataset_id,),
+            ).fetchone()
+            return {
+                "id": r["id"],
+                "name": r["name"],
+                "modality": r["modality"],
+                "task": r["task"],
+                "status": r["status"],
+                "profile": json.loads(r["profile_json"]),
+                "preprocess": json.loads(r["preprocess_json"]),
+                "snapshot_hash": r["snapshot_hash"],
+                "storage_path": r["storage_path"],
+                "latest_snapshot_id": snap["id"] if snap else None,
+                "manifest": json.loads(snap["manifest_json"]) if snap else None,
+                "created_at": r["created_at"],
+                "updated_at": r["updated_at"],
+            }
+
+    def delete_dataset(self, dataset_id: str) -> bool:
+        with self._conn() as conn:
+            conn.execute("UPDATE projects SET dataset_id = NULL, dataset_profile_json = NULL WHERE dataset_id = ?", (dataset_id,))
+            res = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
+            return res.rowcount > 0
+
+    def bind_dataset_to_project(
+        self,
+        project_id: str,
+        dataset_id: str,
+        profile: dict[str, Any],
+        dataset_draft: dict[str, Any],
+        task_card: dict[str, Any],
+        updated_graph: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        now = _now_iso()
+        with self._conn() as conn:
+            proj = self._get_project_in_conn(conn, project_id)
+            if proj is None:
+                return None
+            conn.execute(
+                """
+                UPDATE projects
+                SET dataset_id = ?, dataset_profile_json = ?, dataset_draft_json = ?, task_card_json = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (dataset_id, json.dumps(profile), json.dumps(dataset_draft), json.dumps(task_card), now, project_id),
+            )
+            if updated_graph is not None and proj["current_version_id"]:
+                conn.execute(
+                    "UPDATE project_versions SET draft_graph_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(updated_graph), now, proj["current_version_id"]),
+                )
+            # Mark prior runs stale on dataset swap (PRD §15.5)
+            conn.execute(
+                "UPDATE runs SET status = 'stale' WHERE project_id = ? AND status = 'completed'",
+                (project_id,),
+            )
+            return self._get_project_in_conn(conn, project_id)
+
+    def create_run(
+        self,
+        run_id: str,
+        project_id: str,
+        version_id: str,
+        dataset_id: str | None,
+        snapshot_id: str | None,
+        config: dict[str, Any],
+        device: str,
+        artifact_dir: str,
+        status: str = "queued",
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO runs (id, project_id, version_id, dataset_id, snapshot_id, config_json, status, device, artifact_dir, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (run_id, project_id, version_id, dataset_id, snapshot_id, json.dumps(config), status, device, artifact_dir, now),
+            )
+        return self.get_run(run_id)  # type: ignore[return-value]
+
+    def update_run(
+        self,
+        run_id: str,
+        *,
+        status: str | None = None,
+        pid: int | None = None,
+        started_at: str | None = None,
+        finished_at: str | None = None,
+        summary: dict[str, Any] | None = None,
+        eval_report: dict[str, Any] | None = None,
+        increment_test_eval: bool = False,
+    ) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if row is None:
+                return None
+            new_status = status if status is not None else row["status"]
+            new_pid = pid if pid is not None else row["pid"]
+            new_started = started_at if started_at is not None else row["started_at"]
+            new_finished = finished_at if finished_at is not None else row["finished_at"]
+            new_summary = json.dumps(summary) if summary is not None else row["summary_json"]
+            new_eval = json.dumps(eval_report) if eval_report is not None else row["eval_json"]
+            new_test_count = row["test_eval_count"] + (1 if increment_test_eval else 0)
+            conn.execute(
+                """
+                UPDATE runs
+                SET status = ?, pid = ?, started_at = ?, finished_at = ?, summary_json = ?, eval_json = ?, test_eval_count = ?
+                WHERE id = ?
+                """,
+                (new_status, new_pid, new_started, new_finished, new_summary, new_eval, new_test_count, run_id),
+            )
+        return self.get_run(run_id)
+
+    def add_run_metric(
+        self,
+        run_id: str,
+        step: int,
+        epoch: int,
+        split: str,
+        loss: float,
+        lr: float,
+        throughput: float,
+        metrics: dict[str, Any],
+    ) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO run_metrics (run_id, step, epoch, split, loss, lr, throughput, metrics_json, ts)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (run_id, step, epoch, split, loss, lr, throughput, json.dumps(metrics), _now_iso()),
+            )
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            r = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if r is None:
+                return None
+            m_rows = conn.execute(
+                "SELECT step, epoch, split, loss, lr, throughput, metrics_json, ts FROM run_metrics WHERE run_id = ? ORDER BY id ASC",
+                (run_id,),
+            ).fetchall()
+            c_rows = conn.execute(
+                "SELECT id, filename, predicted_label, corrected_label, confidence, notes, created_at FROM testbench_corrections WHERE run_id = ? ORDER BY created_at DESC",
+                (run_id,),
+            ).fetchall()
+            return {
+                "id": r["id"],
+                "project_id": r["project_id"],
+                "version_id": r["version_id"],
+                "dataset_id": r["dataset_id"],
+                "snapshot_id": r["snapshot_id"],
+                "config": json.loads(r["config_json"]),
+                "status": r["status"],
+                "device": r["device"],
+                "pid": r["pid"],
+                "started_at": r["started_at"],
+                "finished_at": r["finished_at"],
+                "summary": json.loads(r["summary_json"]) if r["summary_json"] else None,
+                "eval_report": json.loads(r["eval_json"]) if r["eval_json"] else None,
+                "test_eval_count": r["test_eval_count"],
+                "artifact_dir": r["artifact_dir"],
+                "created_at": r["created_at"],
+                "metrics_history": [
+                    {
+                        "step": m["step"],
+                        "epoch": m["epoch"],
+                        "split": m["split"],
+                        "loss": m["loss"],
+                        "lr": m["lr"],
+                        "throughput": m["throughput"],
+                        "metrics": json.loads(m["metrics_json"]),
+                        "ts": m["ts"],
+                    }
+                    for m in m_rows
+                ],
+                "corrections": [dict(c) for c in c_rows],
+            }
+
+    def list_runs(self, project_id: str | None = None) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            if project_id:
+                rows = conn.execute("SELECT id FROM runs WHERE project_id = ? ORDER BY created_at DESC", (project_id,)).fetchall()
+            else:
+                rows = conn.execute("SELECT id FROM runs ORDER BY created_at DESC").fetchall()
+            return [r for row in rows if (r := self.get_run(row["id"])) is not None]
+
+    def add_testbench_correction(
+        self,
+        run_id: str,
+        filename: str,
+        predicted_label: str,
+        corrected_label: str,
+        confidence: float,
+        notes: str = "",
+    ) -> dict[str, Any]:
+        cid = f"corr_{uuid.uuid4().hex[:10]}"
+        now = _now_iso()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO testbench_corrections (id, run_id, filename, predicted_label, corrected_label, confidence, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (cid, run_id, filename, predicted_label, corrected_label, confidence, notes, now),
+            )
+            row = conn.execute("SELECT * FROM testbench_corrections WHERE id = ?", (cid,)).fetchone()
+            return dict(row)

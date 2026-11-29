@@ -18,6 +18,13 @@ data/
 *.sqlite*
 .env
 .env.*
+Github.txt
+github.txt
+*.pem
+*.key
+*.token
+secrets.*
+*credentials*
 
 # IDE & OS
 .DS_Store

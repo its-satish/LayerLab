@@ -1,19 +1,36 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DatasetDraft, GraphDocument, GraphEvalResult, LayerDescriptor } from "@layerlab/protocol";
 import { CatalogIndex } from "@layerlab/shape-engine";
-import { api, type DiagnosticsReport, type L3ValidationReport, type ProjectRecord, type ProjectSummary, type TemplateSummary } from "./lib/api";
+import {
+  api,
+  type BaselineCandidate,
+  type CodeEmitResponse,
+  type DatasetRecord,
+  type DiagnosticsReport,
+  type EvalReport,
+  type L3ValidationReport,
+  type ProjectRecord,
+  type ProjectSummary,
+  type RunConfig,
+  type RunRecord,
+  type TemplateSummary,
+  type ValidationLadderReport,
+} from "./lib/api";
 import { ShapeWorkerClient } from "./lib/shapeWorkerClient";
 import { computeAutoLayout, createEdgeId, createNodeFromDescriptor, PatchHistory } from "./lib/graphStore";
 import { DagCanvas2D } from "./components/DagCanvas2D";
 import { ThreeArchViewport } from "./components/ThreeArchViewport";
 import { LeftSidebar, type RailTab } from "./components/LeftSidebar";
-import { InspectorPanel } from "./components/InspectorPanel";
+import { InspectorPanel, type RightPanelTab } from "./components/InspectorPanel";
 import { BottomDrawer } from "./components/BottomDrawer";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
+import { BaselinesModal } from "./components/BaselinesModal";
 import {
+  AlertCircle,
   Blocks,
   Box,
   CheckCircle2,
+  Code2,
   Columns2,
   Command as CommandIcon,
   Database,
@@ -21,14 +38,26 @@ import {
   GitBranch,
   ListTree,
   Moon,
+  PanelRight,
   Redo2,
   Save,
   Sun,
   Undo2,
-  AlertCircle,
+  Wand2,
 } from "lucide-react";
 
 type ViewMode = "2d" | "split" | "3d";
+
+function resolveInitialTheme(): "dark" | "light" {
+  try {
+    const saved = localStorage.getItem("layerlab-theme");
+    if (saved === "light" || saved === "dark") return saved;
+    if (window.matchMedia?.("(prefers-color-scheme: light)").matches) return "light";
+  } catch {
+    // ignore storage errors
+  }
+  return "dark";
+}
 
 export const App: React.FC = () => {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -40,16 +69,40 @@ export const App: React.FC = () => {
   const [graph, setGraph] = useState<GraphDocument>({ nodes: [], edges: [], frames: [] });
   const [evalResult, setEvalResult] = useState<GraphEvalResult | null>(null);
   const [l3Report, setL3Report] = useState<L3ValidationReport | null>(null);
-  const [l3Loading, setL3Loading] = useState(false);
+  const [ladderReport, setLadderReport] = useState<ValidationLadderReport | null>(null);
+  const [ladderLoading, setLadderLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+
+  const [emittedCode, setEmittedCode] = useState<CodeEmitResponse | null>(null);
+  const [codeLoading, setCodeLoading] = useState(false);
+  const [baselineCode, setBaselineCode] = useState<string>("");
+  const [diffText, setDiffText] = useState<string>("");
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [railTab, setRailTab] = useState<RailTab>("catalog");
-  const [viewMode, setViewMode] = useState<ViewMode>("split");
-  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [leftOpen, setLeftOpen] = useState<boolean>(() => window.innerWidth >= 1020);
+  const [rightOpen, setRightOpen] = useState<boolean>(() => window.innerWidth >= 1120);
+  const [rightTab, setRightTab] = useState<RightPanelTab>("inspector");
+  const [viewMode, setViewMode] = useState<ViewMode>(() => (window.innerWidth < 900 ? "2d" : "split"));
+  const [theme, setTheme] = useState<"dark" | "light">(resolveInitialTheme);
   const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
   const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "idle">("idle");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+
+  const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
+  const [datasetLoading, setDatasetLoading] = useState(false);
+  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [testEvalReport, setTestEvalReport] = useState<{
+    split: string;
+    test_eval_count: number;
+    holdout_warning: string | null;
+    report: EvalReport;
+  } | null>(null);
+  const [baselinesOpen, setBaselinesOpen] = useState(false);
+  const [baselinesLoading, setBaselinesLoading] = useState(false);
+  const [baselines, setBaselines] = useState<BaselineCandidate[]>([]);
 
   const historyRef = useRef(new PatchHistory());
   const workerRef = useRef<ShapeWorkerClient | null>(null);
@@ -70,10 +123,15 @@ export const App: React.FC = () => {
     return () => mq.removeEventListener("change", handler);
   }, []);
 
-  // Apply theme & density tokens on root HTML element
+  // Apply & persist theme and density tokens
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     document.documentElement.setAttribute("data-density", density);
+    try {
+      localStorage.setItem("layerlab-theme", theme);
+    } catch {
+      // ignore storage errors
+    }
   }, [theme, density]);
 
   // Initialize Web Worker for off-thread L1 shape inference
@@ -88,26 +146,85 @@ export const App: React.FC = () => {
     workerRef.current?.evaluate(graph, activeProject?.task_card ?? null);
   }, [graph, activeProject?.task_card]);
 
+  // Live PyTorch code emission + diff synced cleanly with edits
+  useEffect(() => {
+    if (graph.nodes.length === 0) {
+      setEmittedCode(null);
+      setDiffText("");
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setCodeLoading(true);
+      try {
+        const res = await api.emitCode({
+          project_name: activeProject?.name ?? "LayerLab Architecture",
+          graph,
+          task_card: activeProject?.task_card ?? null,
+          dataset_draft: activeProject?.dataset_draft ?? null,
+        });
+        if (cancelled) return;
+        setEmittedCode(res);
+        setBaselineCode((prev) => {
+          const base = prev || res.code;
+          if (base !== res.code) {
+            void api
+              .diffCode({
+                previous_code: base,
+                project_name: activeProject?.name ?? "LayerLab Architecture",
+                graph,
+                task_card: activeProject?.task_card ?? null,
+              })
+              .then((d) => {
+                if (!cancelled) setDiffText(d.diff);
+              });
+          } else {
+            setDiffText("");
+          }
+          return base;
+        });
+      } catch {
+        // ignore transient errors during rapid edits
+      } finally {
+        if (!cancelled) setCodeLoading(false);
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [graph, activeProject?.id, activeProject?.name, activeProject?.task_card, activeProject?.dataset_draft]);
+
   // Bootstrap initial data from FastAPI
   useEffect(() => {
     (async () => {
-      const [catRes, tplRes, projList, diagRes] = await Promise.all([
+      const [catRes, tplRes, projList, diagRes, dsList] = await Promise.all([
         api.catalog(),
         api.templates(),
         api.listProjects(),
         api.diagnostics(),
+        api.listDatasets(),
       ]);
       setCatalog(catRes.layers);
       setTemplates(tplRes);
       setProjects(projList);
       setDiagnostics(diagRes);
+      setDatasets(dsList);
       if (projList[0]) {
-        const full = await api.getProject(projList[0].id);
+        const [full, projRuns] = await Promise.all([api.getProject(projList[0].id), api.listRuns(projList[0].id)]);
         setActiveProject(full);
         setGraph(full.graph);
+        setRuns(projRuns);
+        setSelectedRunId(projRuns[0]?.id ?? null);
         setSelectedIds(full.graph.nodes[0] ? [full.graph.nodes[0].id] : []);
       }
     })().catch((err) => console.error("Bootstrap error:", err));
+  }, []);
+
+  const refreshProjectRuns = useCallback(async (projectId: string) => {
+    const list = await api.listRuns(projectId);
+    setRuns(list);
+    if (list[0]) setSelectedRunId((prev) => prev ?? list[0].id);
   }, []);
 
   const scheduleAutosave = useCallback(
@@ -142,6 +259,7 @@ export const App: React.FC = () => {
       });
       setGraph(nextGraph);
       setL3Report(null);
+      setLadderReport(null);
       scheduleAutosave(nextGraph);
     },
     [graph, scheduleAutosave]
@@ -311,7 +429,11 @@ export const App: React.FC = () => {
     });
     setActiveProject(updated);
     setAutosaveStatus("saved");
-  }, [activeProject, graph]);
+    if (emittedCode) {
+      setBaselineCode(emittedCode.code);
+      setDiffText("");
+    }
+  }, [activeProject, graph, emittedCode]);
 
   const handleRunL1Server = useCallback(async () => {
     const res = await api.validateL1({
@@ -323,34 +445,150 @@ export const App: React.FC = () => {
     setEvalResult(res.eval as GraphEvalResult);
   }, [activeProject, graph]);
 
-  const handleRunL3Server = useCallback(async () => {
-    setL3Loading(true);
+  const handleRunLadderServer = useCallback(async (maxTier: "L5" | "L6" = "L5") => {
+    setLadderLoading(true);
     try {
-      const rep = await api.validateL3({
+      const rep = await api.validateLadder({
         project_id: activeProject?.id,
         version_id: activeProject?.current_version_id,
         graph,
         task_card: activeProject?.task_card ?? null,
+        dataset_draft: activeProject?.dataset_draft ?? null,
+        max_tier: maxTier,
+        smoke_steps: maxTier === "L6" ? 2 : undefined,
       });
-      setL3Report(rep);
+      setLadderReport(rep);
+      if (rep.l3) setL3Report(rep.l3);
     } finally {
-      setL3Loading(false);
+      setLadderLoading(false);
     }
   }, [activeProject, graph]);
+
+  const handleExportBundle = useCallback(async () => {
+    if (!activeProject) return;
+    setExportLoading(true);
+    try {
+      await api.autosaveDraft(activeProject.current_version_id, {
+        graph,
+        dataset_draft: activeProject.dataset_draft,
+      });
+      const blob = await api.exportBundleBlob(activeProject.id, selectedRunId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}_export_v1.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      window.alert(`Export blocked: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportLoading(false);
+    }
+  }, [activeProject, graph, selectedRunId]);
+
+  const handleOpenBaselines = useCallback(async () => {
+    if (!activeProject) return;
+    setBaselinesOpen(true);
+    setBaselinesLoading(true);
+    try {
+      const list = await api.getBaselines(activeProject.id);
+      setBaselines(list);
+    } finally {
+      setBaselinesLoading(false);
+    }
+  }, [activeProject]);
+
+  const handleStartRun = useCallback(
+    async (config: RunConfig) => {
+      if (!activeProject) return;
+      try {
+        await api.autosaveDraft(activeProject.current_version_id, {
+          graph,
+          dataset_draft: activeProject.dataset_draft,
+        });
+        const created = await api.startRun(activeProject.id, config);
+        setSelectedRunId(created.id);
+        setTestEvalReport(null);
+        await refreshProjectRuns(activeProject.id);
+
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const ws = new WebSocket(`${proto}//${window.location.host}/ws/runs/${created.id}`);
+        ws.onmessage = () => {
+          void refreshProjectRuns(activeProject.id);
+        };
+        const poller = window.setInterval(async () => {
+          const cur = await api.getRun(created.id);
+          await refreshProjectRuns(activeProject.id);
+          if (cur.status !== "running" && cur.status !== "queued") {
+            window.clearInterval(poller);
+            ws.close();
+          }
+        }, 700);
+      } catch (err) {
+        window.alert(`Training blocked: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [activeProject, graph, refreshProjectRuns]
+  );
+
+  const handleStopRun = useCallback(
+    async (runId: string) => {
+      await api.stopRun(runId);
+      if (activeProject) await refreshProjectRuns(activeProject.id);
+    },
+    [activeProject, refreshProjectRuns]
+  );
+
+  const handleEvaluateTest = useCallback(
+    async (runId: string) => {
+      const rep = await api.evaluateTest(runId);
+      setTestEvalReport(rep);
+      if (activeProject) await refreshProjectRuns(activeProject.id);
+    },
+    [activeProject, refreshProjectRuns]
+  );
+
+  const handleRailClick = (tab: RailTab) => {
+    if (railTab === tab && leftOpen) {
+      setLeftOpen(false);
+    } else {
+      setRailTab(tab);
+      setLeftOpen(true);
+    }
+  };
 
   const commands = useMemo<PaletteCommand[]>(
     () => [
       { id: "v2d", label: "View: 2D DAG Canvas", run: () => setViewMode("2d") },
       { id: "vsplit", label: "View: Split 2D + 3D Studio", run: () => setViewMode("split") },
       { id: "v3d", label: "View: 3D Volumetric Architecture", run: () => setViewMode("3d") },
+      {
+        id: "code",
+        label: "Open Synced PyTorch Code Panel",
+        run: () => {
+          setRightTab("code");
+          setRightOpen(true);
+        },
+      },
+      {
+        id: "diff",
+        label: "Open Code Diff vs Snapshot",
+        run: () => {
+          setRightTab("diff");
+          setRightOpen(true);
+        },
+      },
       { id: "layout", label: "Auto-layout Graph", run: () => commitGraphChange("Auto-layout", computeAutoLayout(graph), false) },
       { id: "l1", label: "Validate L1 (Server Authoritative)", run: handleRunL1Server },
-      { id: "l3", label: "Validate L3 (Sandbox Instantiation)", run: handleRunL3Server },
+      { id: "ladder", label: "Run Validation Ladder (L1–L5)", run: () => handleRunLadderServer("L5") },
+      { id: "l6", label: "Run Smoke Train Validation (L1–L6)", run: () => handleRunLadderServer("L6") },
+      { id: "baselines", label: "Suggest Ranked Baselines (M05)", run: handleOpenBaselines },
+      { id: "export", label: "Export Runnable PyTorch Bundle v1 (.zip)", run: handleExportBundle },
       { id: "snap", label: "Save Version Snapshot", shortcut: "Ctrl+S", run: handleSnapshot },
       { id: "theme", label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`, run: () => setTheme((t) => (t === "dark" ? "light" : "dark")) },
       { id: "density", label: `Switch to ${density === "comfortable" ? "Compact" : "Comfortable"} Density`, run: () => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable")) },
     ],
-    [graph, theme, density, commitGraphChange, handleRunL1Server, handleRunL3Server, handleSnapshot]
+    [graph, theme, density, commitGraphChange, handleRunL1Server, handleRunLadderServer, handleOpenBaselines, handleExportBundle, handleSnapshot]
   );
 
   // Global keyboard shortcuts (PRD §22.5)
@@ -377,6 +615,7 @@ export const App: React.FC = () => {
       } else if (e.key === "/" && !inInput) {
         e.preventDefault();
         setRailTab("catalog");
+        setLeftOpen(true);
         setTimeout(() => searchInputRef.current?.focus(), 20);
       }
     };
@@ -393,7 +632,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="studio-shell">
-      {/* Top Bar (PRD §22.4) */}
+      {/* Top Bar (Responsive across window sizes) */}
       <header className="topbar">
         <div className="topbar-group">
           <div className="brand-pill">
@@ -402,23 +641,33 @@ export const App: React.FC = () => {
             </span>
             <span>LayerLab</span>
           </div>
-          <span className="badge mono" title="Active Project">
+          <span className="badge mono" title="Active Project" style={{ maxWidth: 165, overflow: "hidden", textOverflow: "ellipsis" }}>
             {activeProject?.name ?? "Loading..."}
           </span>
           <button
-            className="btn"
+            className="btn hide-md"
             style={{ height: 26, fontSize: 11.5 }}
-            onClick={() => setRailTab("dataset")}
-            title="Edit Dataset Draft & Task Card"
+            onClick={() => {
+              setRailTab("dataset");
+              setLeftOpen(true);
+            }}
+            title="Open Dataset Studio & Task Card"
           >
-            <Database size={12} color="var(--cyan)" />
-            {activeProject?.dataset_draft ? `${activeProject.dataset_draft.task} · ${activeProject.dataset_draft.num_classes} cls` : "No Dataset Draft"}
+            <Database size={12} color={activeProject?.dataset_id ? "var(--success)" : "var(--cyan)"} />
+            {activeProject?.dataset_profile
+              ? `${activeProject.dataset_profile.name.slice(0, 18)} (${activeProject.dataset_profile.counts.total})`
+              : activeProject?.dataset_draft
+              ? `${activeProject.dataset_draft.task} · ${activeProject.dataset_draft.num_classes} cls`
+              : "No Dataset"}
+          </button>
+          <button className="btn hide-md" style={{ height: 26, fontSize: 11.5 }} onClick={handleOpenBaselines} title="Ranked Baselines (M05)">
+            <Wand2 size={12} color="var(--cyan)" /> Baselines
           </button>
           <span className={`status-chip ${evalResult?.valid ? "valid" : "error"}`}>
             {evalResult?.valid ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
             {evalResult?.valid ? "L1 Valid" : `${evalResult?.issues.length ?? 0} Issues`}
           </span>
-          <span className="mono" style={{ fontSize: 11, color: "var(--text-lo)" }}>
+          <span className="mono hide-md" style={{ fontSize: 11, color: "var(--text-lo)" }}>
             {autosaveStatus === "saving" ? "Autosaving..." : autosaveStatus === "saved" ? "Autosaved" : ""}
           </span>
         </div>
@@ -445,18 +694,39 @@ export const App: React.FC = () => {
             <Redo2 size={14} />
           </button>
           <button className="btn" onClick={handleSnapshot} title="Save Version Snapshot (Ctrl+S)">
-            <Save size={13} /> Snapshot
+            <Save size={13} /> <span className="hide-md">Snapshot</span>
+          </button>
+          <button
+            className={`btn ${rightOpen && rightTab === "code" ? "btn-primary" : ""}`}
+            onClick={() => {
+              if (rightOpen && rightTab === "code") setRightOpen(false);
+              else {
+                setRightTab("code");
+                setRightOpen(true);
+              }
+            }}
+            title="Toggle Synced PyTorch Code Panel"
+          >
+            <Code2 size={13} /> <span className="hide-md">Code</span>
           </button>
           <button className="btn" onClick={() => setPaletteOpen(true)} title="Command Palette (Ctrl+K)">
-            <CommandIcon size={13} /> <span className="mono" style={{ fontSize: 10.5 }}>Ctrl+K</span>
+            <CommandIcon size={13} /> <span className="mono hide-md" style={{ fontSize: 10.5 }}>Ctrl+K</span>
           </button>
           <button
             className="btn btn-ghost"
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-            title="Toggle Dark/Light Theme"
+            title={`Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`}
             aria-label="Toggle Theme"
           >
             {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
+          <button
+            className={`btn btn-ghost ${rightOpen ? "active" : ""}`}
+            onClick={() => setRightOpen((o) => !o)}
+            title="Toggle Right Studio Panel"
+            aria-label="Toggle Inspector"
+          >
+            <PanelRight size={14} />
           </button>
         </div>
       </header>
@@ -464,86 +734,179 @@ export const App: React.FC = () => {
       {/* Main Studio Body */}
       <div className="workspace-body">
         <nav className="icon-rail" aria-label="Primary Studio Navigation">
-          <button className={`rail-btn ${railTab === "catalog" ? "active" : ""}`} onClick={() => setRailTab("catalog")} title="Layer Catalog (/)">
+          <button className={`rail-btn ${leftOpen && railTab === "catalog" ? "active" : ""}`} onClick={() => handleRailClick("catalog")} title="Layer Catalog (/)">
             <Blocks size={18} />
           </button>
-          <button className={`rail-btn ${railTab === "outline" ? "active" : ""}`} onClick={() => setRailTab("outline")} title="Structural Outline">
+          <button className={`rail-btn ${leftOpen && railTab === "outline" ? "active" : ""}`} onClick={() => handleRailClick("outline")} title="Structural Outline">
             <ListTree size={18} />
           </button>
-          <button className={`rail-btn ${railTab === "dataset" ? "active" : ""}`} onClick={() => setRailTab("dataset")} title="Dataset Draft & Task Card">
+          <button className={`rail-btn ${leftOpen && railTab === "dataset" ? "active" : ""}`} onClick={() => handleRailClick("dataset")} title="Dataset Draft & Task Card">
             <Database size={18} />
           </button>
-          <button className={`rail-btn ${railTab === "projects" ? "active" : ""}`} onClick={() => setRailTab("projects")} title="Projects & .layerlab">
+          <button className={`rail-btn ${leftOpen && railTab === "projects" ? "active" : ""}`} onClick={() => handleRailClick("projects")} title="Projects & Templates">
             <FolderKanban size={18} />
           </button>
         </nav>
 
-        <LeftSidebar
-          activeTab={railTab}
-          catalog={catalog}
-          catalogIndex={catalogIndex}
-          graph={graph}
-          evalResult={evalResult}
-          selectedIds={selectedIds}
-          onSelect={setSelectedIds}
-          onAddLayer={handleAddLayer}
-          datasetDraft={activeProject?.dataset_draft ?? null}
-          taskCard={activeProject?.task_card ?? null}
-          onSaveDraft={async (draft) => {
-            if (!activeProject) return;
-            const updated = await api.updateProject(activeProject.id, { dataset_draft: draft });
-            setActiveProject(updated);
-          }}
-          projects={projects}
-          activeProject={activeProject}
-          templates={templates}
-          onSwitchProject={async (id) => {
-            const full = await api.getProject(id);
-            historyRef.current.clear();
-            workerRef.current?.reset();
-            setActiveProject(full);
-            setGraph(full.graph);
-            setL3Report(null);
-            setSelectedIds(full.graph.nodes[0] ? [full.graph.nodes[0].id] : []);
-          }}
-          onCreateProject={async (name, templateId) => {
-            const created = await api.createProject({ name, template_id: templateId });
-            const list = await api.listProjects();
-            historyRef.current.clear();
-            workerRef.current?.reset();
-            setProjects(list);
-            setActiveProject(created);
-            setGraph(created.graph);
-            setL3Report(null);
-            setSelectedIds(created.graph.nodes[0] ? [created.graph.nodes[0].id] : []);
-          }}
-          onExportLayerLab={async () => {
-            if (!activeProject) return;
-            const fileObj = await api.exportProject(activeProject.id);
-            const blob = new Blob([JSON.stringify(fileObj, null, 2)], { type: "application/json" });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}.layerlab.json`;
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-          onImportLayerLab={async (file) => {
-            const text = await file.text();
-            const parsed = JSON.parse(text);
-            const imported = await api.importProject(parsed);
-            const list = await api.listProjects();
-            setProjects(list);
-            setActiveProject(imported);
-            setGraph(imported.graph);
-          }}
-          searchInputRef={searchInputRef}
-        />
+        {leftOpen && (
+          <LeftSidebar
+            activeTab={railTab}
+            catalog={catalog}
+            catalogIndex={catalogIndex}
+            graph={graph}
+            evalResult={evalResult}
+            selectedIds={selectedIds}
+            onSelect={setSelectedIds}
+            onAddLayer={handleAddLayer}
+            datasetDraft={activeProject?.dataset_draft ?? null}
+            taskCard={activeProject?.task_card ?? null}
+            onSaveDraft={async (draft) => {
+              if (!activeProject) return;
+              const updated = await api.updateProject(activeProject.id, { dataset_draft: draft });
+              setActiveProject(updated);
+            }}
+            datasets={datasets}
+            datasetLoading={datasetLoading}
+            onCreateSampleDataset={async (kind) => {
+              setDatasetLoading(true);
+              try {
+                const ds = await api.createSampleDataset(kind);
+                setDatasets(await api.listDatasets());
+                if (activeProject) {
+                  const res = await api.bindDataset(activeProject.id, ds.id, true);
+                  setActiveProject(res.project);
+                  setGraph(res.project.graph);
+                  await refreshProjectRuns(res.project.id);
+                }
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onUploadDataset={async (name, files, opts) => {
+              setDatasetLoading(true);
+              try {
+                const fd = new FormData();
+                fd.append("name", name);
+                fd.append("target_image_size", String(opts.targetSize));
+                fd.append("max_seq_len", String(opts.maxSeq));
+                fd.append("split_strategy", opts.strategy);
+                Array.from(files).forEach((f) => fd.append("files", f, (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name));
+                const ds = await api.uploadDataset(fd);
+                setDatasets(await api.listDatasets());
+                if (activeProject && ds.profile.quality.leakage === 0) {
+                  const res = await api.bindDataset(activeProject.id, ds.id, true);
+                  setActiveProject(res.project);
+                  setGraph(res.project.graph);
+                  await refreshProjectRuns(res.project.id);
+                }
+              } catch (err) {
+                window.alert(`Dataset upload failed: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onDedupeDataset={async (datasetId) => {
+              setDatasetLoading(true);
+              try {
+                await api.reprofileDataset(datasetId, { dedupe: true });
+                setDatasets(await api.listDatasets());
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onBindDataset={async (datasetId) => {
+              if (!activeProject) return;
+              setDatasetLoading(true);
+              try {
+                let res = await api.bindDataset(activeProject.id, datasetId, false);
+                if (res.blocked_requires_fork) {
+                  const proceed = window.confirm(`${res.reason}\n\nAdapt graph task & unlock cross-task swap now?`);
+                  if (!proceed) return;
+                  res = await api.bindDataset(activeProject.id, datasetId, true);
+                }
+                setActiveProject(res.project);
+                setGraph(res.project.graph);
+                await refreshProjectRuns(res.project.id);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onOpenBaselines={handleOpenBaselines}
+            projects={projects}
+            activeProject={activeProject}
+            templates={templates}
+            onSwitchProject={async (id) => {
+              const [full, projRuns] = await Promise.all([api.getProject(id), api.listRuns(id)]);
+              historyRef.current.clear();
+              workerRef.current?.reset();
+              setActiveProject(full);
+              setGraph(full.graph);
+              setRuns(projRuns);
+              setSelectedRunId(projRuns[0]?.id ?? null);
+              setTestEvalReport(null);
+              setL3Report(null);
+              setLadderReport(null);
+              setBaselineCode("");
+              setDiffText("");
+              setSelectedIds(full.graph.nodes[0] ? [full.graph.nodes[0].id] : []);
+            }}
+            onCreateProject={async (name, templateId) => {
+              const created = await api.createProject({ name, template_id: templateId });
+              const list = await api.listProjects();
+              historyRef.current.clear();
+              workerRef.current?.reset();
+              setProjects(list);
+              setActiveProject(created);
+              setGraph(created.graph);
+              setRuns([]);
+              setSelectedRunId(null);
+              setTestEvalReport(null);
+              setL3Report(null);
+              setLadderReport(null);
+              setBaselineCode("");
+              setDiffText("");
+              setSelectedIds(created.graph.nodes[0] ? [created.graph.nodes[0].id] : []);
+            }}
+            onExportLayerLab={async () => {
+              if (!activeProject) return;
+              const fileObj = await api.exportProject(activeProject.id);
+              const blob = new Blob([JSON.stringify(fileObj, null, 2)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}.layerlab.json`;
+              a.click();
+              URL.revokeObjectURL(url);
+            }}
+            onImportLayerLab={async (file) => {
+              const text = await file.text();
+              const parsed = JSON.parse(text);
+              const imported = await api.importProject(parsed);
+              const list = await api.listProjects();
+              setProjects(list);
+              setActiveProject(imported);
+              setGraph(imported.graph);
+              setBaselineCode("");
+              setDiffText("");
+            }}
+            searchInputRef={searchInputRef}
+            onClosePanel={() => setLeftOpen(false)}
+          />
+        )}
 
         <div className="center-stack">
-          <div className="viewport-area">
+          <div className={`viewport-area ${viewMode === "split" ? "split-mode" : ""}`}>
             {(viewMode === "2d" || viewMode === "split") && (
-              <div style={{ flex: 1, display: "flex", minWidth: 0, borderRight: viewMode === "split" ? "1px solid var(--border)" : "none" }}>
+              <div
+                style={{
+                  flex: 1,
+                  display: "flex",
+                  minWidth: 0,
+                  minHeight: 0,
+                  borderRight: viewMode === "split" ? "1px solid var(--border)" : "none",
+                  borderBottom: viewMode === "split" ? "1px solid var(--border-subtle)" : "none",
+                }}
+              >
                 <DagCanvas2D
                   graph={graph}
                   evalResult={evalResult}
@@ -555,12 +918,15 @@ export const App: React.FC = () => {
                   onDeleteSelected={handleDeleteSelected}
                   onDuplicateSelected={handleDuplicateSelected}
                   onAutoLayout={() => commitGraphChange("Auto-layout", computeAutoLayout(graph), false)}
-                  onOpenInspector={() => {}}
+                  onOpenInspector={() => {
+                    setRightTab("inspector");
+                    setRightOpen(true);
+                  }}
                 />
               </div>
             )}
             {(viewMode === "3d" || viewMode === "split") && (
-              <div style={{ flex: 1, display: "flex", minWidth: 0 }}>
+              <div style={{ flex: 1, display: "flex", minWidth: 0, minHeight: 0 }}>
                 <ThreeArchViewport
                   graph={graph}
                   evalResult={evalResult}
@@ -568,36 +934,79 @@ export const App: React.FC = () => {
                   selectedIds={selectedIds}
                   onSelect={setSelectedIds}
                   reducedMotion={reducedMotion}
+                  theme={theme}
                 />
               </div>
             )}
           </div>
 
           <BottomDrawer
+            project={activeProject}
             graph={graph}
             evalResult={evalResult}
             l3Report={l3Report}
-            l3Loading={l3Loading}
+            ladderReport={ladderReport}
+            ladderLoading={ladderLoading}
+            exportLoading={exportLoading}
             diagnostics={diagnostics}
+            runs={runs}
+            selectedRunId={selectedRunId}
+            testReport={testEvalReport}
+            onSelectRun={setSelectedRunId}
+            onStartRun={handleStartRun}
+            onStopRun={handleStopRun}
+            onEvaluateTestSplit={handleEvaluateTest}
             onRunL1Server={handleRunL1Server}
-            onRunL3Server={handleRunL3Server}
+            onRunLadderServer={handleRunLadderServer}
+            onExportBundle={handleExportBundle}
             onSelectNode={(id) => setSelectedIds([id])}
           />
         </div>
 
-        <InspectorPanel
-          node={selectedNode}
-          desc={selectedDesc}
-          nodeEval={selectedEval}
-          catalogIndex={catalogIndex}
-          taskCard={activeProject?.task_card ?? null}
-          onUpdateParam={handleUpdateParam}
-          onUpdateNotes={handleUpdateNotes}
-          onAppendNextLayer={handleAppendNextLayer}
-        />
+        {rightOpen && (
+          <InspectorPanel
+            rightTab={rightTab}
+            onChangeRightTab={setRightTab}
+            onClosePanel={() => setRightOpen(false)}
+            node={selectedNode}
+            desc={selectedDesc}
+            nodeEval={selectedEval}
+            catalogIndex={catalogIndex}
+            taskCard={activeProject?.task_card ?? null}
+            emittedCode={emittedCode}
+            codeLoading={codeLoading}
+            diffText={diffText}
+            ladderReport={ladderReport}
+            onSelectNode={(id) => setSelectedIds([id])}
+            onUpdateParam={handleUpdateParam}
+            onUpdateNotes={handleUpdateNotes}
+            onAppendNextLayer={handleAppendNextLayer}
+          />
+        )}
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} commands={commands} />
+      <BaselinesModal
+        open={baselinesOpen}
+        candidates={baselines}
+        loading={baselinesLoading}
+        onClose={() => setBaselinesOpen(false)}
+        onApplyBaseline={async (cand) => {
+          if (!activeProject) return;
+          const updated = await api.createSnapshot(activeProject.id, {
+            note: `Apply baseline: ${cand.name}`,
+            graph: cand.graph,
+            dataset_draft: cand.dataset_draft,
+          });
+          historyRef.current.clear();
+          workerRef.current?.reset();
+          setActiveProject(updated);
+          setGraph(updated.graph);
+          setL3Report(null);
+          setLadderReport(null);
+          setSelectedIds(updated.graph.nodes[0] ? [updated.graph.nodes[0].id] : []);
+        }}
+      />
     </div>
   );
 };

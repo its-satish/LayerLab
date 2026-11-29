@@ -449,7 +449,7 @@ def evaluate_node(
                 derived_params["normalized_shape"] = last_int
                 if primary_port_id in upstream_owners:
                     locked_params["normalized_shape"] = upstream_owners[primary_port_id]
-                params_count = 2 * last_int
+                params_count = last_int if desc["id"] == "rms_norm" else (2 * last_int if _bool_param(params, "elementwise_affine", True) else 0)
             out_spec = dict(in_spec)
             flops_count = _estimate_spatial_elements(in_spec["dims"]) * 2
 
