@@ -1,16 +1,30 @@
 import React, { useEffect, useState } from "react";
+import type { FineTunePreset, LoRAConfig } from "@layerlab/protocol";
 import type { ProjectRecord, RunConfig, RunRecord } from "../lib/api";
 import { api } from "../lib/api";
-import { Activity, AlertTriangle, Play, Square, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Layers, Play, Sparkles, Square, Zap } from "lucide-react";
 
 interface TrainingPanelProps {
   project: ProjectRecord | null;
   runs: RunRecord[];
   selectedRunId: string | null;
+  loraConfig: LoRAConfig;
+  onChangeLoraConfig: (cfg: LoRAConfig) => void;
+  onApplyPresetToGraph: (preset: FineTunePreset, freezeDepth: number) => Promise<void>;
   onSelectRun: (runId: string) => void;
   onStartRun: (config: RunConfig) => Promise<void>;
   onStopRun: (runId: string) => Promise<void>;
 }
+
+const DEFAULT_LORA: LoRAConfig = {
+  enabled: false,
+  rank: 8,
+  alpha: 16,
+  dropout: 0.05,
+  target_modules: ["linear", "attention"],
+  bias: "none",
+  merge_on_export: true,
+};
 
 const DEFAULT_CFG: RunConfig = {
   device: "auto",
@@ -28,12 +42,20 @@ const DEFAULT_CFG: RunConfig = {
   imbalance_mode: "none",
   loss: "cross_entropy",
   simulate_oom: false,
+  finetune_preset: "full",
+  freeze_depth: 2,
+  backbone_lr: null,
+  head_lr: null,
+  lora: DEFAULT_LORA,
 };
 
 export const TrainingPanel: React.FC<TrainingPanelProps> = ({
   project,
   runs,
   selectedRunId,
+  loraConfig,
+  onChangeLoraConfig,
+  onApplyPresetToGraph,
   onSelectRun,
   onStartRun,
   onStopRun,
@@ -97,6 +119,206 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
             Provisional Dataset Draft active. Bind a profiled dataset in the Datasets tab before running training.
           </div>
         )}
+
+        {/* Phase 5: Fine-Tune Presets (§16.3) & LoRA Controls (§16.4) */}
+        <div style={{ display: "grid", gap: 6, padding: 7, borderRadius: 6, background: "var(--surface)", border: "1px solid var(--border-subtle)" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+            <span style={{ fontSize: 10.5, fontWeight: 600, color: "var(--text-mid)", display: "inline-flex", alignItems: "center", gap: 4 }}>
+              <Layers size={11} color="var(--cyan)" /> Fine-Tune Preset
+            </span>
+            <button
+              className="btn"
+              style={{ height: 20, padding: "0 6px", fontSize: 10 }}
+              onClick={() => void onApplyPresetToGraph(cfg.finetune_preset ?? "full", cfg.freeze_depth ?? 2)}
+              title="Apply freeze masks to graph nodes"
+            >
+              Sync Graph Freeze
+            </button>
+          </div>
+          <div className="segmented" style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 2 }}>
+            {(
+              [
+                { id: "full", label: "Full", lr: 0.0001 },
+                { id: "head_only", label: "Head-Only", lr: 0.001 },
+                { id: "freeze_by_depth", label: "Freeze-N", lr: 0.0003 },
+                { id: "lora", label: "LoRA", lr: 0.001 },
+              ] as const
+            ).map((p) => {
+              const active = (cfg.finetune_preset ?? "full") === p.id;
+              return (
+                <button
+                  key={p.id}
+                  className={active ? "active" : ""}
+                  style={{ fontSize: 10.5, padding: "3px 4px" }}
+                  onClick={() => {
+                    const nextLora: LoRAConfig = { ...loraConfig, enabled: p.id === "lora" };
+                    onChangeLoraConfig(nextLora);
+                    setCfg({
+                      ...cfg,
+                      finetune_preset: p.id,
+                      lr: p.lr,
+                      backbone_lr: p.id === "freeze_by_depth" ? 0.0001 : null,
+                      head_lr: p.id === "freeze_by_depth" ? 0.001 : null,
+                      lora: nextLora,
+                    });
+                    void onApplyPresetToGraph(p.id, cfg.freeze_depth ?? 2);
+                  }}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {cfg.finetune_preset === "freeze_by_depth" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 5 }}>
+              <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                Freeze Blocks
+                <input
+                  type="number"
+                  min={0}
+                  max={64}
+                  className="input-field mono"
+                  style={{ height: 24, fontSize: 10.5 }}
+                  value={cfg.freeze_depth ?? 2}
+                  onChange={(e) => setCfg({ ...cfg, freeze_depth: Math.max(0, parseInt(e.target.value || "0", 10)) })}
+                />
+              </label>
+              <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                Backbone LR
+                <input
+                  type="number"
+                  step="0.0001"
+                  className="input-field mono"
+                  style={{ height: 24, fontSize: 10.5 }}
+                  value={cfg.backbone_lr ?? 0.0001}
+                  onChange={(e) => setCfg({ ...cfg, backbone_lr: parseFloat(e.target.value || "0.0001") })}
+                />
+              </label>
+              <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                Head LR
+                <input
+                  type="number"
+                  step="0.0005"
+                  className="input-field mono"
+                  style={{ height: 24, fontSize: 10.5 }}
+                  value={cfg.head_lr ?? 0.001}
+                  onChange={(e) => setCfg({ ...cfg, head_lr: parseFloat(e.target.value || "0.001") })}
+                />
+              </label>
+            </div>
+          )}
+
+          {(cfg.finetune_preset === "lora" || loraConfig.enabled) && (
+            <div style={{ display: "grid", gap: 5, borderTop: "1px solid var(--border-subtle)", paddingTop: 5 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 10.5 }}>
+                <span style={{ color: "var(--primary)", fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                  <Sparkles size={11} /> LoRA PEFT (§16.4)
+                </span>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={loraConfig.merge_on_export}
+                    onChange={(e) => {
+                      const nl = { ...loraConfig, merge_on_export: e.target.checked };
+                      onChangeLoraConfig(nl);
+                      setCfg({ ...cfg, lora: nl });
+                    }}
+                  />
+                  Merge on Export
+                </label>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: 5 }}>
+                <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                  Rank (r)
+                  <input
+                    type="number"
+                    min={1}
+                    max={128}
+                    className="input-field mono"
+                    style={{ height: 24, fontSize: 10.5 }}
+                    value={loraConfig.rank}
+                    onChange={(e) => {
+                      const nl = { ...loraConfig, enabled: true, rank: Math.max(1, parseInt(e.target.value || "8", 10)) };
+                      onChangeLoraConfig(nl);
+                      setCfg({ ...cfg, lora: nl });
+                    }}
+                  />
+                </label>
+                <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                  Alpha
+                  <input
+                    type="number"
+                    min={1}
+                    max={256}
+                    className="input-field mono"
+                    style={{ height: 24, fontSize: 10.5 }}
+                    value={loraConfig.alpha}
+                    onChange={(e) => {
+                      const nl = { ...loraConfig, enabled: true, alpha: Math.max(1, parseFloat(e.target.value || "16")) };
+                      onChangeLoraConfig(nl);
+                      setCfg({ ...cfg, lora: nl });
+                    }}
+                  />
+                </label>
+                <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                  Dropout
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={0.5}
+                    className="input-field mono"
+                    style={{ height: 24, fontSize: 10.5 }}
+                    value={loraConfig.dropout}
+                    onChange={(e) => {
+                      const nl = { ...loraConfig, enabled: true, dropout: Math.max(0, parseFloat(e.target.value || "0.05")) };
+                      onChangeLoraConfig(nl);
+                      setCfg({ ...cfg, lora: nl });
+                    }}
+                  />
+                </label>
+                <label style={{ fontSize: 10, color: "var(--text-lo)", display: "grid", gap: 2 }}>
+                  Bias
+                  <select
+                    className="input-field"
+                    style={{ height: 24, fontSize: 10 }}
+                    value={loraConfig.bias}
+                    onChange={(e) => {
+                      const nl = { ...loraConfig, enabled: true, bias: e.target.value as LoRAConfig["bias"] };
+                      onChangeLoraConfig(nl);
+                      setCfg({ ...cfg, lora: nl });
+                    }}
+                  >
+                    <option value="none">none</option>
+                    <option value="lora_only">lora_only</option>
+                    <option value="all">all</option>
+                  </select>
+                </label>
+              </div>
+              <div style={{ display: "flex", gap: 10, fontSize: 10.5, color: "var(--text-mid)" }}>
+                <span>Targets:</span>
+                {(["linear", "attention"] as const).map((t) => (
+                  <label key={t} style={{ display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={loraConfig.target_modules.includes(t)}
+                      onChange={(e) => {
+                        const nextTargets = e.target.checked
+                          ? Array.from(new Set([...loraConfig.target_modules, t]))
+                          : loraConfig.target_modules.filter((x) => x !== t);
+                        const nl = { ...loraConfig, enabled: true, target_modules: nextTargets };
+                        onChangeLoraConfig(nl);
+                        setCfg({ ...cfg, lora: nl });
+                      }}
+                    />
+                    {t}
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 6 }}>
           <label style={{ fontSize: 10.5, color: "var(--text-lo)", display: "grid", gap: 2 }}>
@@ -186,7 +408,7 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
               onClick={async () => {
                 setStarting(true);
                 try {
-                  await onStartRun(cfg);
+                  await onStartRun({ ...cfg, lora: loraConfig.enabled ? loraConfig : null });
                 } finally {
                   setStarting(false);
                 }

@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { DatasetRecord, ProjectRecord } from "../lib/api";
-import { AlertTriangle, CheckCircle2, Database, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, FolderOpen, Sparkles, Trash2, Upload, Wand2 } from "lucide-react";
 
 interface DatasetStudioPanelProps {
   datasets: DatasetRecord[];
@@ -8,6 +8,7 @@ interface DatasetStudioPanelProps {
   loading: boolean;
   onCreateSample: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
   onUploadFiles: (name: string, files: FileList, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
+  onIngestLocalPath?: (name: string, path: string, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
   onDedupe: (datasetId: string) => Promise<void>;
   onBindToProject: (datasetId: string) => Promise<void>;
   onOpenBaselines: () => void;
@@ -19,15 +20,27 @@ export const DatasetStudioPanel: React.FC<DatasetStudioPanelProps> = ({
   loading,
   onCreateSample,
   onUploadFiles,
+  onIngestLocalPath,
   onDedupe,
   onBindToProject,
   onOpenBaselines,
 }) => {
+  const projectImgSize = (() => {
+    const s = activeProject?.dataset_draft?.input_shape;
+    const h = Array.isArray(s) && s.length === 4 ? Number(s[2]) : NaN;
+    return Number.isFinite(h) && h >= 16 && h <= 512 ? h : 48;
+  })();
+
   const [selectedId, setSelectedId] = useState<string | null>(activeProject?.dataset_id ?? datasets[0]?.id ?? null);
   const [uploadName, setUploadName] = useState("My Custom Dataset");
-  const [targetSize, setTargetSize] = useState(48);
+  const [localPath, setLocalPath] = useState("");
+  const [targetSize, setTargetSize] = useState(projectImgSize);
   const [maxSeq, setMaxSeq] = useState(64);
   const [strategy, setStrategy] = useState("stratified");
+
+  useEffect(() => {
+    setTargetSize(projectImgSize);
+  }, [activeProject?.id, projectImgSize]);
 
   const activeDs =
     datasets.find((d) => d.id === selectedId) ??
@@ -100,7 +113,7 @@ export const DatasetStudioPanel: React.FC<DatasetStudioPanelProps> = ({
           </select>
         </label>
         <label className="btn btn-primary" style={{ justifyContent: "center", cursor: "pointer" }}>
-          <Upload size={12} /> {loading ? "Ingesting..." : "Choose Archive or Files"}
+          <Upload size={12} /> {loading ? "Ingesting..." : "Choose Archive or Files (<= 2 GiB)"}
           <input
             type="file"
             multiple
@@ -115,6 +128,30 @@ export const DatasetStudioPanel: React.FC<DatasetStudioPanelProps> = ({
             }}
           />
         </label>
+
+        {onIngestLocalPath && (
+          <div style={{ display: "grid", gap: 5, paddingTop: 6, borderTop: "1px solid var(--border-subtle)" }}>
+            <div style={{ fontSize: 10.5, color: "var(--text-lo)", display: "flex", alignItems: "center", gap: 4 }}>
+              <FolderOpen size={11} /> Or load large local folder / .zip path directly (no copy for folders)
+            </div>
+            <input
+              className="input-field mono"
+              style={{ fontSize: 11 }}
+              value={localPath}
+              onChange={(e) => setLocalPath(e.target.value)}
+              placeholder="e.g. F:\Datasets\DDR  or  F:\Datasets\ddr.zip"
+              disabled={loading}
+            />
+            <button
+              className="btn"
+              style={{ justifyContent: "center" }}
+              disabled={loading || !localPath.trim()}
+              onClick={() => void onIngestLocalPath(uploadName || "Local Dataset", localPath.trim(), { targetSize, maxSeq, strategy })}
+            >
+              <FolderOpen size={12} /> {loading ? "Indexing..." : "Load Local Folder / ZIP"}
+            </button>
+          </div>
+        )}
       </div>
 
       {datasets.length > 0 && (

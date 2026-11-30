@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   DatasetDraft,
+  FineTunePreset,
   GhostNode,
   GhostSuggestResponse,
   GraphDocument,
   GraphEvalResult,
   LayerDescriptor,
+  LoRAConfig,
   SuggestionAnchor,
   SuggestionBudget,
 } from "@layerlab/protocol";
@@ -44,6 +46,7 @@ import { InspectorPanel, type RightPanelTab } from "./components/InspectorPanel"
 import { BottomDrawer } from "./components/BottomDrawer";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { BaselinesModal } from "./components/BaselinesModal";
+import { PretrainedImportModal } from "./components/PretrainedImportModal";
 import {
   AlertCircle,
   Blocks,
@@ -53,6 +56,7 @@ import {
   Columns2,
   Command as CommandIcon,
   Database,
+  Download,
   FolderKanban,
   GitBranch,
   ListTree,
@@ -122,6 +126,16 @@ export const App: React.FC = () => {
   const [baselinesOpen, setBaselinesOpen] = useState(false);
   const [baselinesLoading, setBaselinesLoading] = useState(false);
   const [baselines, setBaselines] = useState<BaselineCandidate[]>([]);
+  const [importOpen, setImportOpen] = useState(false);
+  const [loraConfig, setLoraConfig] = useState<LoRAConfig>({
+    enabled: false,
+    rank: 8,
+    alpha: 16,
+    dropout: 0.05,
+    target_modules: ["linear", "attention"],
+    bias: "none",
+    merge_on_export: true,
+  });
 
   // Phase 4: Suggestion Engine, Ghost Tree, Budget, Clipboard, Banner
   const [budget, setBudget] = useState<SuggestionBudget | null>(null);
@@ -192,6 +206,7 @@ export const App: React.FC = () => {
           graph,
           task_card: activeProject?.task_card ?? null,
           dataset_draft: activeProject?.dataset_draft ?? null,
+          lora_config: loraConfig.enabled ? loraConfig : null,
         });
         if (cancelled) return;
         setEmittedCode(res);
@@ -223,7 +238,7 @@ export const App: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [graph, activeProject?.id, activeProject?.name, activeProject?.task_card, activeProject?.dataset_draft]);
+  }, [graph, activeProject?.id, activeProject?.name, activeProject?.task_card, activeProject?.dataset_draft, loraConfig]);
 
   // Bootstrap initial data from FastAPI
   useEffect(() => {
@@ -486,13 +501,22 @@ export const App: React.FC = () => {
         dataset_draft: activeProject?.dataset_draft ?? null,
         max_tier: maxTier,
         smoke_steps: maxTier === "L6" ? 2 : undefined,
+        lora_config: loraConfig.enabled ? loraConfig : null,
       });
       setLadderReport(rep);
       if (rep.l3) setL3Report(rep.l3);
     } finally {
       setLadderLoading(false);
     }
-  }, [activeProject, graph]);
+  }, [activeProject, graph, loraConfig]);
+
+  const handleApplyFinetunePreset = useCallback(
+    async (preset: FineTunePreset, freezeDepth: number) => {
+      const res = await api.applyFinetunePreset({ graph, preset, freeze_depth: freezeDepth });
+      commitGraphChange(`Fine-tune preset: ${preset}`, res.graph, false);
+    },
+    [graph, commitGraphChange]
+  );
 
   const handleExportBundle = useCallback(async () => {
     if (!activeProject) return;
@@ -903,6 +927,19 @@ export const App: React.FC = () => {
           <button className="btn hide-md" style={{ height: 26, fontSize: 11.5 }} onClick={handleOpenBaselines} title="Ranked Baselines (M05)">
             <Wand2 size={12} color="var(--cyan)" /> Baselines
           </button>
+          <button className="btn hide-md" style={{ height: 26, fontSize: 11.5 }} onClick={() => setImportOpen(true)} title="Import Pretrained Model (M08)">
+            <Download size={12} color="var(--primary)" /> Import
+          </button>
+          {activeProject?.import_provenance?.license && (
+            <span className="badge mono hide-md" style={{ fontSize: 10 }} title={`Imported from ${activeProject.import_provenance.model_id}`}>
+              {activeProject.import_provenance.license}
+            </span>
+          )}
+          {loraConfig.enabled && (
+            <span className="badge mono hide-md" style={{ fontSize: 10, color: "var(--primary)", borderColor: "var(--primary)" }}>
+              LoRA r={loraConfig.rank}
+            </span>
+          )}
           <span className={`status-chip ${evalResult?.valid ? "valid" : "error"}`}>
             {evalResult?.valid ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
             {evalResult?.valid ? "L1 Valid" : `${evalResult?.issues.length ?? 0} Issues`}
@@ -1045,6 +1082,29 @@ export const App: React.FC = () => {
                 setDatasetLoading(false);
               }
             }}
+            onIngestLocalDataset={async (name, localPath, opts) => {
+              setDatasetLoading(true);
+              try {
+                const ds = await api.ingestLocalDataset({
+                  path: localPath,
+                  name: name.trim() || undefined,
+                  target_image_size: opts.targetSize,
+                  max_seq_len: opts.maxSeq,
+                  split_strategy: opts.strategy,
+                });
+                setDatasets(await api.listDatasets());
+                if (activeProject && ds.profile.quality.leakage === 0) {
+                  const res = await api.bindDataset(activeProject.id, ds.id, true);
+                  setActiveProject(res.project);
+                  setGraph(res.project.graph);
+                  await refreshProjectRuns(res.project.id);
+                }
+              } catch (err) {
+                window.alert(`Local dataset load failed: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
             onDedupeDataset={async (datasetId) => {
               setDatasetLoading(true);
               try {
@@ -1106,6 +1166,42 @@ export const App: React.FC = () => {
               setBaselineCode("");
               setDiffText("");
               setSelectedIds(created.graph.nodes[0] ? [created.graph.nodes[0].id] : []);
+            }}
+            onRenameProject={async (id, newName) => {
+              const updated = await api.updateProject(id, { name: newName });
+              const list = await api.listProjects();
+              setProjects(list);
+              if (activeProject?.id === id) {
+                setActiveProject(updated);
+              }
+            }}
+            onDeleteProject={async (id) => {
+              await api.deleteProject(id);
+              const list = await api.listProjects();
+              setProjects(list);
+              if (activeProject?.id === id) {
+                historyRef.current.clear();
+                workerRef.current?.reset();
+                setTestEvalReport(null);
+                setL3Report(null);
+                setLadderReport(null);
+                setBaselineCode("");
+                setDiffText("");
+                if (list.length > 0) {
+                  const [full, projRuns] = await Promise.all([api.getProject(list[0].id), api.listRuns(list[0].id)]);
+                  setActiveProject(full);
+                  setGraph(full.graph);
+                  setRuns(projRuns);
+                  setSelectedRunId(projRuns[0]?.id ?? null);
+                  setSelectedIds(full.graph.nodes[0] ? [full.graph.nodes[0].id] : []);
+                } else {
+                  setActiveProject(null);
+                  setGraph({ nodes: [], edges: [], frames: [] });
+                  setRuns([]);
+                  setSelectedRunId(null);
+                  setSelectedIds([]);
+                }
+              }
             }}
             onExportLayerLab={async () => {
               if (!activeProject) return;
@@ -1208,6 +1304,9 @@ export const App: React.FC = () => {
             diagnostics={diagnostics}
             runs={runs}
             selectedRunId={selectedRunId}
+            loraConfig={loraConfig}
+            onChangeLoraConfig={setLoraConfig}
+            onApplyPresetToGraph={handleApplyFinetunePreset}
             testReport={testEvalReport}
             onSelectRun={setSelectedRunId}
             onStartRun={handleStartRun}
@@ -1265,6 +1364,27 @@ export const App: React.FC = () => {
           setL3Report(null);
           setLadderReport(null);
           setSelectedIds(updated.graph.nodes[0] ? [updated.graph.nodes[0].id] : []);
+        }}
+      />
+      <PretrainedImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImportedProject={async (importedProj, summary) => {
+          const list = await api.listProjects();
+          setProjects(list);
+          historyRef.current.clear();
+          workerRef.current?.reset();
+          setActiveProject(importedProj);
+          setGraph(importedProj.graph);
+          setRuns([]);
+          setSelectedRunId(null);
+          setTestEvalReport(null);
+          setL3Report(null);
+          setLadderReport(null);
+          setBaselineCode("");
+          setDiffText("");
+          setSelectedIds(importedProj.graph.nodes[0] ? [importedProj.graph.nodes[0].id] : []);
+          setInteractionBanner({ kind: "info", message: summary });
         }}
       />
     </div>

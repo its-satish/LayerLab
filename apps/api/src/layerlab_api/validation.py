@@ -36,11 +36,12 @@ def run_l2_validation(
     task_card: dict[str, Any] | None,
     dataset_draft: dict[str, Any] | None = None,
     l1_result: dict[str, Any] | None = None,
+    lora_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """L2 AST syntax validation without code execution (FR-M07-02)."""
     l1 = l1_result or run_l1_validation(graph, task_card)
     t0 = time.perf_counter()
-    emitted = emit_pytorch_module(graph, task_card, eval_res=l1["eval"])
+    emitted = emit_pytorch_module(graph, task_card, eval_res=l1["eval"], lora_config=lora_config)
     preprocess_code = emit_preprocess_module(dataset_draft, task_card, emitted["ir"])
     train_code = emit_train_module(task_card, emitted["ir"])
 
@@ -113,6 +114,8 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # L3 Instantiation & Parameter Audit
     total_actual_params = sum(p.numel() for p in net.parameters())
+    trainable_params = sum(p.numel() for p in net.parameters() if p.requires_grad)
+    adapter_params = sum(p.numel() for n, p in net.named_parameters() if "lora_" in n)
     instantiated = []
     l3_errors = []
     for item in node_meta:
@@ -224,9 +227,41 @@ with tempfile.TemporaryDirectory() as tmp:
             if not rec["finite"]:
                 l5_failures.append({"node_id": nid, "error": f"Non-finite activation in node {nid}"})
 
+    lora_merge_check = None
+    if payload.get("check_lora_merge") and hasattr(net, "merge_lora"):
+        try:
+            import copy
+            probe = copy.deepcopy(net).eval()
+            gen = torch.Generator().manual_seed(77)
+            for pname, ptensor in probe.named_parameters():
+                if "lora_B" in pname:
+                    ptensor.data.normal_(mean=0.0, std=0.02, generator=gen)
+            probe_in, _ = prep_mod.make_synthetic_batch(batch_size=2, seed=42)
+            with torch.no_grad():
+                out_unmerged = probe(**probe_in)
+                probe.merge_lora()
+                out_merged = probe(**probe_in)
+            u_t = out_unmerged[0] if isinstance(out_unmerged, (tuple, list)) else out_unmerged
+            m_t = out_merged[0] if isinstance(out_merged, (tuple, list)) else out_merged
+            max_diff = float((u_t - m_t).abs().max().item())
+            lora_merge_check = {
+                "checked": True,
+                "passed": max_diff <= 1e-4,
+                "max_abs_diff": max_diff,
+                "tolerance": 1e-4,
+            }
+            if max_diff > 1e-4:
+                forward_error = f"LoRA merged vs unmerged diff {max_diff:.2e} exceeded 1e-4 tolerance"
+        except Exception as exc:
+            lora_merge_check = {"checked": True, "passed": False, "max_abs_diff": None, "tolerance": 1e-4, "error": str(exc)}
+            forward_error = f"LoRA merge equivalence error: {exc}"
+
     print(json.dumps({
         "runtime": f"torch {torch.__version__}",
         "total_actual_params": total_actual_params,
+        "trainable_params": trainable_params,
+        "adapter_params": adapter_params,
+        "lora_merge_check": lora_merge_check,
         "instantiated": instantiated,
         "l3_errors": l3_errors,
         "shape_diffs": shape_diffs,
@@ -286,10 +321,11 @@ def run_validation_ladder(
     max_tier: str = "L5",
     smoke_steps: int = 2,
     preprocess_contract: dict[str, Any] | None = None,
+    lora_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute tiered validation gates L1 -> L2 -> L3 -> L4 -> L5 (-> optional L6 smoke train) in order."""
     l1 = run_l1_validation(graph, task_card)
-    l2 = run_l2_validation(graph, task_card, dataset_draft=dataset_draft, l1_result=l1)
+    l2 = run_l2_validation(graph, task_card, dataset_draft=dataset_draft, l1_result=l1, lora_config=lora_config)
 
     report: dict[str, Any] = {
         "graph_hash": l1["graph_hash"],
@@ -353,6 +389,7 @@ def run_validation_ladder(
         "train_code": l2["train_code"] if max_tier == "L6" else None,
         "smoke_steps": max(1, min(3, smoke_steps)) if max_tier == "L6" else 0,
         "node_meta": node_meta,
+        "check_lora_merge": bool(lora_config and lora_config.get("enabled")),
     })
 
     try:
@@ -401,6 +438,9 @@ def run_validation_ladder(
         "runtime": sb.get("runtime", "unknown"),
         "predicted_params": ir["total_params"],
         "actual_params": sb.get("total_actual_params", 0),
+        "trainable_params": sb.get("trainable_params", sb.get("total_actual_params", 0)),
+        "adapter_params": sb.get("adapter_params", 0),
+        "lora_enabled": bool(lora_config and lora_config.get("enabled")),
         "total_flops": ir["total_flops"],
         "duration_ms": duration_ms,
         "instantiated": sb.get("instantiated", []),
@@ -432,6 +472,7 @@ def run_validation_ladder(
         "output_shapes": sb.get("output_shapes", []),
         "shape_diffs": sb.get("shape_diffs", []),
         "mismatches": sb.get("l4_mismatches", []),
+        "lora_merge_check": sb.get("lora_merge_check"),
         "errors": l4_errors,
     }
     if not l4_passed:

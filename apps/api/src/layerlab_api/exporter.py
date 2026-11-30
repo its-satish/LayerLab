@@ -30,13 +30,18 @@ def build_export_bundle(
     seed: int = 42,
     run: dict[str, Any] | None = None,
     dataset: dict[str, Any] | None = None,
+    lora_config: dict[str, Any] | None = None,
 ) -> tuple[bytes, dict[str, Any]]:
-    """Build deterministic Export Bundle v1 ZIP archive after passing L1-L5 validation gate (FR-M13-01 / FR-M07-08)."""
+    """Build deterministic Export Bundle v1 ZIP archive after passing L1-L5 validation gate (FR-M13-01 / FR-M07-08 / FR-M06-08)."""
     graph = project["graph"]
     task_card = project.get("task_card")
     dataset_draft = project.get("dataset_draft")
     project_name = project.get("name", "LayerLab Architecture")
     prep_contract = (dataset or {}).get("preprocess")
+    imp_prov = project.get("import_provenance") or {}
+    eff_lora = lora_config or ((run or {}).get("config") or {}).get("lora")
+    lora_on = bool(eff_lora and eff_lora.get("enabled"))
+    merge_on_export = bool((eff_lora or {}).get("merge_on_export", True))
 
     ladder = run_validation_ladder(
         graph,
@@ -44,6 +49,7 @@ def build_export_bundle(
         dataset_draft=dataset_draft,
         max_tier="L5",
         preprocess_contract=prep_contract,
+        lora_config=eff_lora if lora_on else None,
     )
     if not ladder["passed"]:
         raise ValueError(
@@ -51,12 +57,14 @@ def build_export_bundle(
             f"Ensure L1-L5 validation passes before exporting."
         )
 
+    # Emit standalone clean model if merged, otherwise adapter-aware module
     emitted = emit_pytorch_module(
         graph,
         task_card=task_card,
         class_name="LayerLabModel",
         project_name=project_name,
         eval_res=ladder["l1"]["eval"],
+        lora_config=None if (lora_on and merge_on_export) else (eff_lora if lora_on else None),
     )
     ir = emitted["ir"]
     preprocess_py = emit_preprocess_module(dataset_draft, task_card, ir, preprocess_contract=prep_contract)
@@ -155,6 +163,28 @@ def build_export_bundle(
         else "Untrained random initialization; train on verified domain splits before deployment and audit class balance and calibration."
     )
 
+    prov_section = ""
+    if imp_prov:
+        rt = imp_prov.get("roundtrip_report") or {}
+        rt_str = (
+            f"Passed (`max_abs_diff={rt.get('max_abs_diff'):.2e}` <= `1e-4`)"
+            if rt.get("passed")
+            else ("Not claimed / Failed" if rt.get("attempted") else "Not run")
+        )
+        prov_section = (
+            f"\n## Pretrained Provenance & License (FR-M08-10)\n\n"
+            f"- **Source Model:** `{imp_prov.get('model_id', 'unknown')}` ({imp_prov.get('source_format', 'unknown')})\n"
+            f"- **Fidelity Tier:** `{imp_prov.get('fidelity_tier', 'unknown')}`\n"
+            f"- **License:** `{imp_prov.get('license', 'Unknown')}`\n"
+            f"- **Round-Trip Proof:** {rt_str}\n"
+        )
+    if lora_on:
+        prov_section += (
+            f"\n## PEFT / LoRA Configuration\n\n"
+            f"- **Rank (r):** `{eff_lora.get('rank', 8)}` | **Alpha:** `{eff_lora.get('alpha', 16)}` | **Merge on Export:** `{merge_on_export}`\n"
+            f"- **Targets:** `{', '.join(eff_lora.get('target_modules', ['linear', 'attention']))}`\n"
+        )
+
     model_card_md = (
         f"# Model Card: {project_name}\n\n"
         f"## Overview\n\n"
@@ -163,7 +193,8 @@ def build_export_bundle(
         f"- **Validation Gate:** Passed `{ladder['highest_passed_tier']}` on runtime `{ladder['l3']['runtime']}`\n"
         f"- **Parameters:** {_format_params(ir['total_params'])}\n"
         f"- **Estimated FLOPs:** {_format_params(ir['total_flops'])}\n"
-        f"{eval_summary}\n"
+        f"{eval_summary}"
+        f"{prov_section}\n"
         f"## Inputs & Outputs\n\n"
         f"- **Inputs:** {in_desc}\n"
         f"- **Outputs:** {out_desc}\n\n"
@@ -204,8 +235,56 @@ def build_export_bundle(
 
     if run:
         ckpt_path = Path(run["artifact_dir"]) / "model_best.safetensors"
-        if ckpt_path.exists():
+        merged_path = Path(run["artifact_dir"]) / "model_merged.safetensors"
+        adapter_path = Path(run["artifact_dir"]) / "adapter_model.safetensors"
+        adapter_cfg_path = Path(run["artifact_dir"]) / "adapter_config.json"
+        if lora_on and merge_on_export and merged_path.exists():
+            # Pack merged weights so standalone LayerLabModel loads merged base weights directly
+            import tempfile
+
+            import torch
+            from safetensors.torch import load_file as st_load
+            from safetensors.torch import save_file as st_save
+            msd = st_load(str(merged_path), device="cpu")
+            packed: dict[str, torch.Tensor] = {}
+            attn_groups: dict[str, dict[str, torch.Tensor]] = {}
+            for k, v in msd.items():
+                if ".lora_A" in k or ".lora_B" in k or ".lora_bias" in k:
+                    continue
+                if ".q_proj.base." in k or ".k_proj." in k or ".v_proj.base." in k or ".out_proj.base." in k:
+                    attr = k.split(".")[0]
+                    sub = ".".join(k.split(".")[1:])
+                    attn_groups.setdefault(attr, {})[sub] = v
+                elif ".base." in k:
+                    packed[k.replace(".base.", ".")] = v
+                else:
+                    packed[k] = v
+            for attr, grp in attn_groups.items():
+                if "q_proj.base.weight" in grp and "k_proj.weight" in grp and "v_proj.base.weight" in grp:
+                    packed[f"{attr}.mha.in_proj_weight"] = torch.cat(
+                        [grp["q_proj.base.weight"], grp["k_proj.weight"], grp["v_proj.base.weight"]], dim=0
+                    ).contiguous()
+                if "q_proj.base.bias" in grp and "k_proj.bias" in grp and "v_proj.base.bias" in grp:
+                    packed[f"{attr}.mha.in_proj_bias"] = torch.cat(
+                        [grp["q_proj.base.bias"], grp["k_proj.bias"], grp["v_proj.base.bias"]], dim=0
+                    ).contiguous()
+                if "out_proj.base.weight" in grp:
+                    packed[f"{attr}.mha.out_proj.weight"] = grp["out_proj.base.weight"].contiguous()
+                if "out_proj.base.bias" in grp:
+                    packed[f"{attr}.mha.out_proj.bias"] = grp["out_proj.base.bias"].contiguous()
+            with tempfile.NamedTemporaryFile(suffix=".safetensors", delete=False) as tf:
+                tmp_st = Path(tf.name)
+            try:
+                st_save(packed, str(tmp_st))
+                raw_files["export/weights/model.safetensors"] = tmp_st.read_bytes()
+            finally:
+                tmp_st.unlink(missing_ok=True)
+        elif ckpt_path.exists():
             raw_files["export/weights/model.safetensors"] = ckpt_path.read_bytes()
+        if lora_on and adapter_path.exists():
+            raw_files["export/adapter/adapter_model.safetensors"] = adapter_path.read_bytes()
+            if adapter_cfg_path.exists():
+                raw_files["export/adapter/adapter_config.json"] = adapter_cfg_path.read_bytes()
         if run.get("eval_report"):
             raw_files["export/report/evaluation_report.json"] = json.dumps(run["eval_report"], indent=2).encode("utf-8")
 
@@ -219,6 +298,15 @@ def build_export_bundle(
         "run_id": run["id"] if run else None,
         "test_eval_count": run.get("test_eval_count", 0) if run else 0,
         "seed": seed,
+        "lora_enabled": lora_on,
+        "lora_merged": lora_on and merge_on_export,
+        "source_provenance": {
+            "model_id": imp_prov.get("model_id"),
+            "source_format": imp_prov.get("source_format"),
+            "fidelity_tier": imp_prov.get("fidelity_tier"),
+            "license": imp_prov.get("license"),
+            "roundtrip_claimed": imp_prov.get("roundtrip_claimed", False),
+        } if imp_prov else None,
         "generated_at": datetime.now(UTC).isoformat(),
         "hardware": {
             "os": diag["os"],

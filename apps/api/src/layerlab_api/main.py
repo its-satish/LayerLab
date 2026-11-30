@@ -17,6 +17,7 @@ from .codegen import (
 from .datasets import (
     bind_dataset_to_project,
     create_sample_dataset,
+    ingest_local_dataset,
     ingest_uploaded_dataset,
     reprofile_dataset,
 )
@@ -24,16 +25,35 @@ from .db import ProjectDatabase
 from .diagnostics import collect_diagnostics
 from .engine import default_catalog, solve_output_shape
 from .exporter import build_export_bundle
+from .importer import (
+    ImportSecurityError,
+    ModelCacheManager,
+    analyze_edit_impact,
+    apply_finetune_preset,
+    detect_and_adapt_head,
+    import_hf_bundle_files,
+    import_keras_archive,
+    import_onnx_bytes,
+    import_torch_checkpoint_bytes,
+    import_zoo_model,
+    inspect_checkpoint_security,
+)
 from .models import (
     BindDatasetRequest,
+    CacheSettingsRequest,
     CodeDiffRequest,
     CodeEmitRequest,
     DatasetDraftModel,
     DraftAutosaveRequest,
+    EditImpactRequest,
     GhostCommitRequest,
     GhostSuggestRequest,
+    HeadAdaptRequest,
+    ImportZooRequest,
     InverseSolveRequestModel,
     LayerLabProjectFile,
+    LocalDatasetRequest,
+    PresetsApplyRequest,
     ProjectCreateRequest,
     ProjectUpdateRequest,
     ReprofileDatasetRequest,
@@ -77,6 +97,7 @@ app.add_middleware(
 
 db = ProjectDatabase()
 run_manager = RunManager(db)
+model_cache = ModelCacheManager(db.db_path.parent)
 
 
 @app.get("/api/health")
@@ -172,6 +193,7 @@ def import_project(file: LayerLabProjectFile) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+
 @app.post("/api/projects/{project_id}/versions")
 def create_snapshot(project_id: str, req: VersionSnapshotRequest) -> dict:
     proj = db.create_snapshot(
@@ -217,6 +239,7 @@ def validate_l2(req: ValidateRequest) -> dict:
         req.graph.model_dump(),
         req.task_card.model_dump() if req.task_card else None,
         dataset_draft=req.dataset_draft.model_dump() if req.dataset_draft else None,
+        lora_config=req.lora_config.model_dump() if req.lora_config else None,
     )
     out = {
         "tier": "L2",
@@ -259,6 +282,7 @@ def validate_ladder(req: ValidateRequest) -> dict:
         max_tier=req.max_tier,
         smoke_steps=req.smoke_steps,
         preprocess_contract=prep_contract,
+        lora_config=req.lora_config.model_dump() if req.lora_config else None,
     )
     if req.version_id:
         db.save_validation_report(req.version_id, rep["highest_passed_tier"], rep["graph_hash"], rep)
@@ -275,6 +299,7 @@ def codegen_emit(req: CodeEmitRequest) -> dict:
         task_card=tc_dict,
         class_name=req.class_name,
         project_name=req.project_name,
+        lora_config=req.lora_config.model_dump() if req.lora_config else None,
     )
     preprocess_code = emit_preprocess_module(dd_dict, tc_dict, emitted["ir"])
     train_code = emit_train_module(tc_dict, emitted["ir"])
@@ -318,6 +343,7 @@ def suggestions_ghosts(req: GhostSuggestRequest) -> dict[str, Any]:
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 
 
 @app.post("/api/suggestions/commit")
@@ -380,6 +406,7 @@ def create_sample_ds(req: SampleDatasetRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+
 @app.post("/api/datasets/upload")
 async def upload_dataset(
     files: Annotated[list[UploadFile], File(...)],
@@ -415,6 +442,26 @@ async def upload_dataset(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@app.post("/api/datasets/local")
+def ingest_local_dataset_route(req: LocalDatasetRequest) -> dict:
+    try:
+        return ingest_local_dataset(
+            db,
+            local_path=req.path,
+            name=req.name,
+            override_modality=req.override_modality,
+            override_task=req.override_task,
+            split_strategy=req.split_strategy,
+            seed=req.seed,
+            target_image_size=req.target_image_size,
+            max_seq_len=req.max_seq_len,
+            label_column=req.label_column,
+            text_column=req.text_column,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.get("/api/datasets/{dataset_id}")
 def get_dataset(dataset_id: str) -> dict:
     ds = db.get_dataset(dataset_id)
@@ -441,6 +488,7 @@ def profile_dataset(dataset_id: str, req: ReprofileDatasetRequest) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+
 @app.delete("/api/datasets/{dataset_id}")
 def delete_dataset(dataset_id: str) -> dict[str, bool]:
     ok = db.delete_dataset(dataset_id)
@@ -455,6 +503,7 @@ def bind_project_dataset(project_id: str, req: BindDatasetRequest) -> dict:
         return bind_dataset_to_project(db, project_id, req.dataset_id, allow_cross_task=req.allow_cross_task)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 
 
 @app.get("/api/projects/{project_id}/baselines")
@@ -510,6 +559,7 @@ def evaluate_test(run_id: str) -> dict:
         return run_manager.evaluate_test_split(run_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -547,6 +597,7 @@ async def testbench_predict(run_id: str, files: Annotated[list[UploadFile], File
         return run_testbench_batch(db, run_id, file_tuples)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     except RuntimeError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
@@ -557,6 +608,7 @@ async def testbench_quick(run_id: str, req: TestBenchQuickRequest) -> dict:
         return run_testbench_quick_sample(db, run_id, text=req.text, features=req.features)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
 
 
 @app.post("/api/testbench/{run_id}/corrections")
@@ -572,3 +624,177 @@ def testbench_add_correction(run_id: str, req: TestBenchCorrectionRequest) -> di
         confidence=req.confidence,
         notes=req.notes,
     )
+
+
+# ── Phase 5: M08 Pretrained Import, Model Zoo Cache, Head Adaptation, & LoRA Presets ──
+
+
+@app.get("/api/import/zoo")
+def list_model_zoo(q: str = "", offline_only: bool = False) -> dict[str, Any]:
+    return {
+        "settings": model_cache.get_settings(),
+        "models": model_cache.list_zoo(query=q, offline_only=offline_only),
+    }
+
+
+@app.get("/api/import/cache")
+def list_model_cache() -> dict[str, Any]:
+    return {
+        "settings": model_cache.get_settings(),
+        "entries": model_cache.list_entries(),
+    }
+
+
+@app.patch("/api/import/cache/settings")
+def update_cache_settings(req: CacheSettingsRequest) -> dict[str, Any]:
+    return model_cache.update_settings(offline_mode=req.offline_mode)
+
+
+@app.post("/api/import/cache/{model_id:path}/verify")
+def verify_cached_model(model_id: str) -> dict[str, Any]:
+    try:
+        return model_cache.verify_integrity(model_id)
+    except (ValueError, ImportSecurityError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/import/cache/{model_id:path}")
+def prune_cached_model(model_id: str) -> dict[str, Any]:
+    removed = model_cache.prune_entry(model_id)
+    if not removed:
+        raise HTTPException(status_code=404, detail="Model not found in local cache")
+    return {"deleted": True, "model_id": model_id}
+
+
+@app.post("/api/import/zoo")
+def import_from_zoo(req: ImportZooRequest) -> dict[str, Any]:
+    try:
+        result = import_zoo_model(
+            model_cache,
+            model_id=req.model_id,
+            offline_mode=req.offline_mode,
+            adapt_head=req.adapt_head,
+            target_num_classes=req.target_num_classes,
+            run_roundtrip=req.run_roundtrip,
+        )
+    except (ValueError, ImportSecurityError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    provenance = {
+        "source_format": result["source_format"],
+        "model_id": result["model_id"],
+        "family": result["family"],
+        "license": result["license"],
+        "fidelity_tier": result["fidelity_tier"],
+        "roundtrip_claimed": result["roundtrip_claimed"],
+        "roundtrip_report": result["roundtrip_report"],
+        "checkpoint_path": result["checkpoint_path"],
+        "weight_key_map": result["weight_key_map"],
+        "weight_map": result["weight_map"],
+        "warnings": result["warnings"],
+        "imported_at": db.get_local_user().get("created_at", ""),
+    }
+    proj = db.create_imported_project(
+        name=req.project_name or f"Imported {req.model_id.split('/')[-1]}",
+        graph=result["graph"],
+        dataset_draft=result["dataset_draft"],
+        import_provenance=provenance,
+    )
+    return {"project": proj, "import_report": result}
+
+
+@app.post("/api/import/upload")
+async def import_uploaded_model(
+    files: Annotated[list[UploadFile], File(...)],
+    project_name: Annotated[str | None, Form()] = None,
+    source_format: Annotated[str | None, Form()] = None,
+) -> dict[str, Any]:
+    file_map: dict[str, bytes] = {}
+    for f in files:
+        fname = f.filename or "upload.bin"
+        raw = await f.read()
+        try:
+            inspect_checkpoint_security(fname, raw)
+        except ImportSecurityError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        file_map[fname.split("/")[-1]] = raw
+
+    names_lower = {k.lower(): k for k in file_map}
+    try:
+        onnx_key = next((v for k, v in names_lower.items() if k.endswith(".onnx")), None)
+        keras_key = next((v for k, v in names_lower.items() if k.endswith(".keras")), None)
+        pt_key = next((v for k, v in names_lower.items() if k.endswith((".pt", ".pth"))), None)
+        has_config = "config.json" in names_lower
+        st_only_key = next((v for k, v in names_lower.items() if k.endswith(".safetensors")), None)
+        if onnx_key or source_format == "onnx":
+            k = onnx_key or next(iter(file_map))
+            result = import_onnx_bytes(file_map[k], model_name=project_name or k)
+        elif keras_key or source_format == "keras":
+            k = keras_key or next(iter(file_map))
+            result = import_keras_archive(file_map[k], model_name=project_name or k)
+        elif pt_key or source_format == "pytorch" or (st_only_key and not has_config):
+            k = pt_key or st_only_key or next(iter(file_map))
+            result = import_torch_checkpoint_bytes(
+                file_map[k],
+                model_name=project_name or k,
+                is_safetensors=k.lower().endswith(".safetensors"),
+            )
+        else:
+            result = import_hf_bundle_files(file_map, model_name=project_name or "HF Model")
+    except ImportSecurityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+    provenance = {
+        "source_format": result["source_format"],
+        "model_id": result["model_id"],
+        "family": result["family"],
+        "license": result["license"],
+        "fidelity_tier": result["fidelity_tier"],
+        "roundtrip_claimed": result["roundtrip_claimed"],
+        "roundtrip_report": result.get("roundtrip_report"),
+        "checkpoint_path": result.get("checkpoint_path"),
+        "weight_key_map": result.get("weight_key_map", {}),
+        "weight_map": result.get("weight_map", []),
+        "warnings": result.get("warnings", []),
+        "imported_at": "",
+    }
+    proj = db.create_imported_project(
+        name=project_name or f"Imported {result['model_id']}",
+        graph=result["graph"],
+        dataset_draft=result["dataset_draft"],
+        import_provenance=provenance,
+    )
+    return {"project": proj, "import_report": result}
+
+
+@app.post("/api/import/head-adapt")
+def adapt_imported_head(req: HeadAdaptRequest) -> dict[str, Any]:
+    return detect_and_adapt_head(
+        graph=req.graph.model_dump(),
+        task_card=req.task_card.model_dump() if req.task_card else None,
+        target_num_classes=req.target_num_classes,
+        weight_map=req.weight_map,
+        apply=req.apply,
+    )
+
+
+@app.post("/api/import/edit-impact")
+def compute_edit_impact(req: EditImpactRequest) -> dict[str, Any]:
+    try:
+        return analyze_edit_impact(
+            graph=req.graph.model_dump(),
+            node_id=req.node_id,
+            new_arch_params=req.new_arch_params,
+            action=req.action,
+            weight_map=req.weight_map,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.post("/api/finetune/apply-preset")
+def finetune_apply_preset(req: PresetsApplyRequest) -> dict[str, Any]:
+    return apply_finetune_preset(req.graph.model_dump(), req.preset, freeze_depth=req.freeze_depth)

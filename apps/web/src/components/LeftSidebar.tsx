@@ -13,7 +13,7 @@ import { CatalogIndex, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS } from "../lib/theme";
 import type { DatasetRecord, ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
 import { DatasetStudioPanel } from "./DatasetStudioPanel";
-import { AlertCircle, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Plus, Search, Star, Upload, X } from "lucide-react";
+import { AlertCircle, Check, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Pencil, Plus, Search, Star, Trash2, Upload, X } from "lucide-react";
 
 export type RailTab = "catalog" | "outline" | "dataset" | "projects";
 
@@ -33,6 +33,7 @@ interface LeftSidebarProps {
   datasetLoading: boolean;
   onCreateSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
   onUploadDataset: (name: string, files: FileList, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
+  onIngestLocalDataset?: (name: string, path: string, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
   onDedupeDataset: (datasetId: string) => Promise<void>;
   onBindDataset: (datasetId: string) => Promise<void>;
   onOpenBaselines: () => void;
@@ -41,6 +42,8 @@ interface LeftSidebarProps {
   templates: TemplateSummary[];
   onSwitchProject: (id: string) => void;
   onCreateProject: (name: string, templateId: string | null) => void;
+  onRenameProject?: (id: string, name: string) => Promise<void>;
+  onDeleteProject?: (id: string) => Promise<void>;
   onExportLayerLab: () => void;
   onImportLayerLab: (file: File) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
@@ -72,6 +75,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   datasetLoading,
   onCreateSampleDataset,
   onUploadDataset,
+  onIngestLocalDataset,
   onDedupeDataset,
   onBindDataset,
   onOpenBaselines,
@@ -80,6 +84,8 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   templates,
   onSwitchProject,
   onCreateProject,
+  onRenameProject,
+  onDeleteProject,
   onExportLayerLab,
   onImportLayerLab,
   searchInputRef,
@@ -92,6 +98,10 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [newProjName, setNewProjName] = useState("");
   const [newProjTpl, setNewProjTpl] = useState("resnet_block");
   const [datasetMode, setDatasetMode] = useState<"studio" | "draft">("studio");
+  const [editingProjId, setEditingProjId] = useState<string | null>(null);
+  const [editingProjName, setEditingProjName] = useState("");
+  const [confirmDeleteProjId, setConfirmDeleteProjId] = useState<string | null>(null);
+  const [busyProjId, setBusyProjId] = useState<string | null>(null);
 
   // Local Dataset Draft form state
   const [draftForm, setDraftForm] = useState<DatasetDraft>(() =>
@@ -357,6 +367,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               loading={datasetLoading}
               onCreateSample={onCreateSampleDataset}
               onUploadFiles={onUploadDataset}
+              onIngestLocalPath={onIngestLocalDataset}
               onDedupe={onDedupeDataset}
               onBindToProject={onBindDataset}
               onOpenBaselines={onOpenBaselines}
@@ -523,26 +534,183 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
         <div style={{ display: "grid", gap: 5 }}>
           {projects.map((p) => {
             const active = activeProject?.id === p.id;
+            const isEditing = editingProjId === p.id;
+            const isConfirmDelete = confirmDeleteProjId === p.id;
+            const isBusy = busyProjId === p.id;
+            const submitRename = async () => {
+              const trimmed = editingProjName.trim();
+              if (!trimmed || !onRenameProject || isBusy) {
+                setEditingProjId(null);
+                return;
+              }
+              setBusyProjId(p.id);
+              try {
+                await onRenameProject(p.id, trimmed);
+                setEditingProjId(null);
+              } finally {
+                setBusyProjId(null);
+              }
+            };
+            const submitDelete = async () => {
+              if (!onDeleteProject || isBusy) return;
+              setBusyProjId(p.id);
+              try {
+                await onDeleteProject(p.id);
+                setConfirmDeleteProjId(null);
+              } finally {
+                setBusyProjId(null);
+              }
+            };
             return (
-              <button
+              <div
                 key={p.id}
-                onClick={() => onSwitchProject(p.id)}
                 style={{
-                  textAlign: "left",
-                  padding: "8px 10px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  padding: "7px 8px 7px 10px",
                   borderRadius: 7,
                   border: `1px solid ${active ? "var(--primary)" : "var(--border)"}`,
                   background: active ? "var(--primary-glow)" : "var(--elevated)",
+                  opacity: isBusy ? 0.6 : 1,
                 }}
               >
-                <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
-                  <Layers size={12} color={active ? "var(--primary)" : "var(--text-lo)"} />
-                  {p.name}
-                </div>
-                <div className="mono" style={{ fontSize: 10.5, color: "var(--text-lo)", marginTop: 2 }}>
-                  {p.task ?? "Draftless"}
-                </div>
-              </button>
+                {isEditing ? (
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flex: 1, minWidth: 0 }}>
+                    <input
+                      className="input-field"
+                      value={editingProjName}
+                      autoFocus
+                      disabled={isBusy}
+                      aria-label={`Rename ${p.name}`}
+                      style={{ flex: 1, minWidth: 0, height: 26, fontSize: 12, padding: "2px 6px" }}
+                      onChange={(e) => setEditingProjName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void submitRename();
+                        if (e.key === "Escape") setEditingProjId(null);
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      title="Save name"
+                      aria-label="Save project name"
+                      disabled={isBusy || !editingProjName.trim()}
+                      onClick={() => void submitRename()}
+                      style={{ color: "var(--success)", width: 24, height: 24, padding: 0, justifyContent: "center" }}
+                    >
+                      <Check size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      title="Cancel rename"
+                      aria-label="Cancel rename"
+                      disabled={isBusy}
+                      onClick={() => setEditingProjId(null)}
+                      style={{ width: 24, height: 24, padding: 0, justifyContent: "center" }}
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => onSwitchProject(p.id)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        textAlign: "left",
+                        background: "transparent",
+                        border: "none",
+                        padding: 0,
+                        color: "inherit",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                        <Layers size={12} color={active ? "var(--primary)" : "var(--text-lo)"} style={{ flexShrink: 0 }} />
+                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
+                      </div>
+                      <div className="mono" style={{ fontSize: 10.5, color: "var(--text-lo)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {p.task ?? "Draftless"}
+                      </div>
+                    </button>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
+                      {isConfirmDelete ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={isBusy}
+                            onClick={() => void submitDelete()}
+                            aria-label={`Confirm delete ${p.name}`}
+                            style={{
+                              height: 22,
+                              padding: "0 6px",
+                              fontSize: 10.5,
+                              color: "#fff",
+                              background: "var(--error)",
+                              borderColor: "var(--error)",
+                            }}
+                          >
+                            Delete
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            title="Cancel delete"
+                            aria-label="Cancel delete"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteProjId(null)}
+                            style={{ width: 22, height: 22, padding: 0, justifyContent: "center" }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {onRenameProject && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              title="Rename project"
+                              aria-label={`Rename project ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeleteProjId(null);
+                                setEditingProjId(p.id);
+                                setEditingProjName(p.name);
+                              }}
+                              style={{ width: 24, height: 24, padding: 0, justifyContent: "center" }}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          )}
+                          {onDeleteProject && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost"
+                              title="Delete project"
+                              aria-label={`Delete project ${p.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingProjId(null);
+                                setConfirmDeleteProjId(p.id);
+                              }}
+                              style={{ width: 24, height: 24, padding: 0, justifyContent: "center", color: "var(--error)" }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </div>
             );
           })}
         </div>

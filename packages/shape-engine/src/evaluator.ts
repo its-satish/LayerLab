@@ -1251,6 +1251,51 @@ export function evaluateNode(
         tplVars.C_out = cOut;
         break;
       }
+
+      case "opaque": {
+        const opName = strParam(params, "op_name", "OpaqueOp");
+        const shapeConfirmed = boolParam(params, "shape_confirmed", false);
+        const declared = listParam(params, "output_shape", []);
+        const validDeclared = declared.filter((d) => Number.isFinite(d) && d > 0);
+        if (!shapeConfirmed || validDeclared.length === 0 || validDeclared.length !== declared.length) {
+          issues.push({
+            code: "CUSTOM-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "opaque_shape_declaration",
+            message: `Opaque module '${opName}' requires positive output_shape dimensions and shape_confirmed=true`,
+            fixes: ["Set positive output_shape dimensions and confirm shape in Inspector"],
+          });
+          outSpec = { ...inSpec };
+        } else {
+          const outDims: Dim[] = [inSpec.dims[0], ...validDeclared.map((v) => dInt(v))];
+          const rawLayout = strParam(params, "output_layout", "ANY") as TensorLayout;
+          const effLayout: TensorLayout =
+            rawLayout === "ANY"
+              ? outDims.length === 4
+                ? "NCHW"
+                : outDims.length === 3
+                ? "BTD"
+                : outDims.length === 2
+                ? "BD"
+                : "ANY"
+              : rawLayout;
+          outSpec = mkOut(outDims, effLayout, inSpec.dtype, inSpec.has_runtime_dim);
+          issues.push({
+            code: "CUSTOM-001",
+            severity: "warning",
+            node_id: node.id,
+            edge_id: null,
+            rule: "opaque_best_effort",
+            message: `Opaque module '${opName}' uses best-effort declared shape; weight round-trip is not claimed`,
+            fixes: [],
+          });
+        }
+        paramsCount = Math.max(0, numParam(params, "params_count_override", 0));
+        tplVars.op_name = opName;
+        break;
+      }
     }
 
     outputs[outPortId] = outSpec;

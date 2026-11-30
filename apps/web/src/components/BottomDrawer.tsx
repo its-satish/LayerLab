@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import type { GraphDocument, GraphEvalResult } from "@layerlab/protocol";
+import type { FineTunePreset, GraphDocument, GraphEvalResult, LoRAConfig } from "@layerlab/protocol";
 import type {
   DiagnosticsReport,
   EvalReport,
@@ -40,6 +40,9 @@ interface BottomDrawerProps {
   diagnostics: DiagnosticsReport | null;
   runs: RunRecord[];
   selectedRunId: string | null;
+  loraConfig: LoRAConfig;
+  onChangeLoraConfig: (cfg: LoRAConfig) => void;
+  onApplyPresetToGraph: (preset: FineTunePreset, freezeDepth: number) => Promise<void>;
   testReport: { split: string; test_eval_count: number; holdout_warning: string | null; report: EvalReport } | null;
   onSelectRun: (runId: string) => void;
   onStartRun: (config: RunConfig) => Promise<void>;
@@ -62,6 +65,9 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   diagnostics,
   runs,
   selectedRunId,
+  loraConfig,
+  onChangeLoraConfig,
+  onApplyPresetToGraph,
   testReport,
   onSelectRun,
   onStartRun,
@@ -374,6 +380,9 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
               project={project}
               runs={runs}
               selectedRunId={selectedRunId}
+              loraConfig={loraConfig}
+              onChangeLoraConfig={onChangeLoraConfig}
+              onApplyPresetToGraph={onApplyPresetToGraph}
               onSelectRun={onSelectRun}
               onStartRun={onStartRun}
               onStopRun={onStopRun}

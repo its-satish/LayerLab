@@ -5243,6 +5243,118 @@
         "formula": "(B, C, H, W) -> (B, num_classes, H, W)"
       },
       "derivation_template": "SegHead({in_channels} -> {num_classes} classes) -> (B, {num_classes}, {H_in}, {W_in})"
+    },
+    {
+      "id": "custom_module",
+      "name": "Opaque / Custom Module",
+      "category": "custom",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "LayerLabOpaqueModule",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Input",
+            "layouts": [
+              "NCHW",
+              "BTD",
+              "BD",
+              "BCL",
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Output",
+            "layouts": [
+              "NCHW",
+              "BTD",
+              "BD",
+              "BCL",
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "op_name",
+          "label": "Op Name",
+          "type": "string",
+          "default": "OpaqueOp",
+          "affects_shape": false,
+          "doc": "Original operation or layer class name from ONNX/Keras import"
+        },
+        {
+          "name": "source_format",
+          "label": "Source Format",
+          "type": "string",
+          "default": "custom",
+          "affects_shape": false,
+          "doc": "Origin format (onnx, keras, custom)"
+        },
+        {
+          "name": "output_layout",
+          "label": "Output Layout",
+          "type": "enum",
+          "default": "ANY",
+          "choices": [
+            "NCHW",
+            "BTD",
+            "BD",
+            "BCL",
+            "ANY"
+          ],
+          "affects_shape": true,
+          "doc": "Declared output tensor layout"
+        },
+        {
+          "name": "output_shape",
+          "label": "Output Dims (no B)",
+          "type": "int_list",
+          "default": [],
+          "affects_shape": true,
+          "doc": "Declared positive non-batch dimensions e.g. [256] or [64, 28, 28]"
+        },
+        {
+          "name": "shape_confirmed",
+          "label": "Confirm Declared Shape",
+          "type": "bool",
+          "default": false,
+          "affects_shape": true,
+          "doc": "User confirmation required for opaque shape before validation passes"
+        },
+        {
+          "name": "params_count_override",
+          "label": "Param Count",
+          "type": "int",
+          "default": 0,
+          "min": 0,
+          "affects_shape": false,
+          "doc": "Estimated parameter count reported by source framework"
+        }
+      ],
+      "rule": {
+        "kind": "opaque",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Opaque custom module placeholder for unsupported ONNX/Keras ops. Requires confirmed output shape.",
+        "formula": "(B, ...) -> (B, *output_shape) with declared layout"
+      },
+      "derivation_template": "Opaque({op_name}): {in_shape} -> {out_shape}"
     }
   ]
 }

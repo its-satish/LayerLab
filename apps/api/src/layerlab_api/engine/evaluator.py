@@ -790,6 +790,42 @@ def evaluate_node(
                 out_spec = mk_out([b, d_int(c_out), h, w], "NCHW")
                 tpl_vars["C_out"] = c_out
 
+        elif rule_kind == "opaque":
+            op_name = _str_param(params, "op_name", "OpaqueOp")
+            shape_confirmed = _bool_param(params, "shape_confirmed", False)
+            declared = _list_param(params, "output_shape", [])
+            valid_declared = [d for d in declared if d > 0]
+            if not shape_confirmed or not valid_declared or len(valid_declared) != len(declared):
+                issues.append({
+                    "code": "CUSTOM-001",
+                    "severity": "error",
+                    "node_id": node["id"],
+                    "edge_id": None,
+                    "rule": "opaque_shape_declaration",
+                    "message": f"Opaque module '{op_name}' requires positive output_shape dimensions and shape_confirmed=true",
+                    "fixes": ["Set positive output_shape dimensions and confirm shape in Inspector"],
+                })
+                out_spec = dict(in_spec)
+            else:
+                out_dims = [in_spec["dims"][0], *[d_int(v) for v in valid_declared]]
+                raw_layout = _str_param(params, "output_layout", "ANY")
+                if raw_layout == "ANY":
+                    eff_layout = "NCHW" if len(out_dims) == 4 else ("BTD" if len(out_dims) == 3 else ("BD" if len(out_dims) == 2 else "ANY"))
+                else:
+                    eff_layout = raw_layout
+                out_spec = mk_out(out_dims, eff_layout, in_spec["dtype"], in_spec.get("has_runtime_dim", False))
+                issues.append({
+                    "code": "CUSTOM-001",
+                    "severity": "warning",
+                    "node_id": node["id"],
+                    "edge_id": None,
+                    "rule": "opaque_best_effort",
+                    "message": f"Opaque module '{op_name}' uses best-effort declared shape; weight round-trip is not claimed",
+                    "fixes": [],
+                })
+            params_count = max(0, _int_param(params, "params_count_override", 0))
+            tpl_vars["op_name"] = op_name
+
         outputs[out_port_id] = out_spec
         tpl_vars["out_shape"] = format_shape(out_spec["dims"])
 

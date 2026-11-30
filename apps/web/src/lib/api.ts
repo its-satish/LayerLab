@@ -1,14 +1,21 @@
 import type {
   DatasetDraft,
+  FineTunePreset,
   GhostCommitResponse,
   GhostSuggestResponse,
   GraphDocument,
+  HeadAdaptationProposal,
+  ImportProvenance,
   InverseSolveResult,
   LayerDescriptor,
+  LoRAConfig,
+  ModelZooEntry,
   ProjectFile,
+  RoundTripReport,
   SuggestionAnchor,
   SuggestionBudget,
   TaskCard,
+  WeightMapEntry,
 } from "@layerlab/protocol";
 
 export interface ProjectSummary {
@@ -31,6 +38,7 @@ export interface ProjectRecord {
   dataset_profile: DatasetProfile | null;
   dataset_draft: DatasetDraft | null;
   task_card: TaskCard | null;
+  import_provenance?: (ImportProvenance & { weight_key_map?: Record<string, string> }) | null;
   graph: GraphDocument;
   versions: Array<{
     id: string;
@@ -132,6 +140,12 @@ export interface RunConfig {
   imbalance_mode: "none" | "class_weights" | "focal" | "label_smoothing";
   loss: string;
   simulate_oom: boolean;
+  finetune_preset?: FineTunePreset;
+  freeze_depth?: number;
+  backbone_lr?: number | null;
+  head_lr?: number | null;
+  lora?: LoRAConfig | null;
+  checkpoint_path?: string | null;
 }
 
 export interface RunMetricPoint {
@@ -323,6 +337,8 @@ export const api = {
     req<ProjectRecord>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   updateProject: (id: string, body: { name?: string; dataset_draft?: DatasetDraft | null }) =>
     req<ProjectRecord>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteProject: (id: string) =>
+    req<{ deleted: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   autosaveDraft: (versionId: string, body: { graph: GraphDocument; dataset_draft?: DatasetDraft | null }) =>
     req<{ version_id: string; saved_at: string }>(`/api/graphs/${versionId}/draft`, {
       method: "PUT",
@@ -356,6 +372,7 @@ export const api = {
     dataset_draft?: DatasetDraft | null;
     max_tier?: "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
     smoke_steps?: number;
+    lora_config?: LoRAConfig | null;
   }) =>
     req<ValidationLadderReport>("/api/validate/ladder", {
       method: "POST",
@@ -366,6 +383,7 @@ export const api = {
     graph: GraphDocument;
     task_card: TaskCard | null;
     dataset_draft?: DatasetDraft | null;
+    lora_config?: LoRAConfig | null;
   }) =>
     req<CodeEmitResponse>("/api/codegen/emit", {
       method: "POST",
@@ -411,6 +429,13 @@ export const api = {
     if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
     return (await res.json()) as DatasetRecord;
   },
+  ingestLocalDataset: (body: {
+    path: string;
+    name?: string;
+    target_image_size?: number;
+    max_seq_len?: number;
+    split_strategy?: string;
+  }) => req<DatasetRecord>("/api/datasets/local", { method: "POST", body: JSON.stringify(body) }),
   reprofileDataset: (datasetId: string, body: { dedupe?: boolean; split_strategy?: string; target_image_size?: number; max_seq_len?: number }) =>
     req<DatasetRecord>(`/api/datasets/${datasetId}/profile`, { method: "POST", body: JSON.stringify(body) }),
   bindDataset: (projectId: string, datasetId: string, allowCrossTask = false) =>
@@ -474,4 +499,103 @@ export const api = {
     budget?: SuggestionBudget | null;
     expected_out_shape?: string | null;
   }) => req<GhostCommitResponse>("/api/suggestions/commit", { method: "POST", body: JSON.stringify(body) }),
+
+  // Phase 5: M08 Pretrained Import, Zoo Cache, Head Adaptation & Fine-Tuning Presets
+  listZoo: (q = "", offlineOnly = false) =>
+    req<{ settings: { offline_mode: boolean; cache_dir: string }; models: ModelZooEntry[] }>(
+      `/api/import/zoo?q=${encodeURIComponent(q)}&offline_only=${offlineOnly}`
+    ),
+  getCache: () =>
+    req<{ settings: { offline_mode: boolean; cache_dir: string }; entries: Array<{ model_id: string; source_format: string; family: string; license: string; fidelity_tier: string; sha256: string; size_bytes: number; params_count: number; cached_at: string }> }>(
+      "/api/import/cache"
+    ),
+  updateCacheSettings: (offline_mode: boolean) =>
+    req<{ offline_mode: boolean; cache_dir: string }>("/api/import/cache/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ offline_mode }),
+    }),
+  verifyCache: (modelId: string) =>
+    req<{ model_id: string; valid: boolean; expected_sha256?: string; actual_sha256?: string; reason?: string }>(
+      `/api/import/cache/${encodeURIComponent(modelId)}/verify`,
+      { method: "POST" }
+    ),
+  pruneCache: (modelId: string) =>
+    req<{ deleted: boolean; model_id: string }>(`/api/import/cache/${encodeURIComponent(modelId)}`, { method: "DELETE" }),
+  importZoo: (body: {
+    model_id: string;
+    offline_mode?: boolean;
+    project_name?: string;
+    adapt_head?: boolean;
+    target_num_classes?: number;
+    run_roundtrip?: boolean;
+  }) =>
+    req<{
+      project: ProjectRecord;
+      import_report: {
+        source_format: string;
+        model_id: string;
+        family: string;
+        license: string;
+        fidelity_tier: string;
+        roundtrip_claimed: boolean;
+        roundtrip_report: RoundTripReport | null;
+        head_adaptation?: HeadAdaptationProposal | null;
+        warnings: string[];
+        opaque_node_ids: string[];
+        weight_map: WeightMapEntry[];
+      };
+    }>("/api/import/zoo", { method: "POST", body: JSON.stringify(body) }),
+  importUpload: async (formData: FormData) => {
+    const res = await fetch("/api/import/upload", { method: "POST", body: formData });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    return (await res.json()) as {
+      project: ProjectRecord;
+      import_report: {
+        source_format: string;
+        model_id: string;
+        family: string;
+        license: string;
+        fidelity_tier: string;
+        roundtrip_claimed: boolean;
+        roundtrip_report: RoundTripReport | null;
+        warnings: string[];
+        opaque_node_ids: string[];
+        weight_map: WeightMapEntry[];
+      };
+    };
+  },
+  adaptHead: (body: {
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    target_num_classes?: number;
+    weight_map?: WeightMapEntry[];
+    apply?: boolean;
+  }) =>
+    req<{
+      detected: boolean;
+      error?: string;
+      proposal?: HeadAdaptationProposal;
+      graph: GraphDocument;
+      weight_map: WeightMapEntry[];
+    }>("/api/import/head-adapt", { method: "POST", body: JSON.stringify(body) }),
+  analyzeEditImpact: (body: {
+    graph: GraphDocument;
+    node_id: string;
+    new_arch_params?: Record<string, unknown>;
+    action?: "edit" | "delete";
+    weight_map?: WeightMapEntry[];
+  }) =>
+    req<{
+      node_id: string;
+      action: string;
+      reused_params: number;
+      reshaped_params: number;
+      discarded_params: number;
+      destructive: boolean;
+    }>("/api/import/edit-impact", { method: "POST", body: JSON.stringify(body) }),
+  applyFinetunePreset: (body: { graph: GraphDocument; preset: FineTunePreset; freeze_depth?: number }) =>
+    req<{ preset: FineTunePreset; freeze_depth: number; frozen_nodes: number; trainable_nodes: number; graph: GraphDocument }>(
+      "/api/finetune/apply-preset",
+      { method: "POST", body: JSON.stringify(body) }
+    ),
 };

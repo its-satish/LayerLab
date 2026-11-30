@@ -218,6 +218,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         </div>
 
+        {/* Node Provenance (Pretrained Weight Map FR-M08-06) */}
+        {node.provenance && (
+          <div style={{ padding: 9, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", fontSize: 11, display: "grid", gap: 4 }}>
+            <div style={{ fontWeight: 600, color: "var(--cyan)" }}>Pretrained Weight Provenance</div>
+            {Array.isArray((node.provenance as { weight_keys?: string[] }).weight_keys) &&
+              (node.provenance as { weight_keys: string[] }).weight_keys.length > 0 && (
+                <div className="mono" style={{ fontSize: 10, color: "var(--text-mid)", wordBreak: "break-all" }}>
+                  Keys: {(node.provenance as { weight_keys: string[] }).weight_keys.join(", ")}
+                </div>
+              )}
+            {node.frozen && (
+              <div style={{ color: "var(--warn)", fontSize: 10.5 }}>
+                <Lock size={10} /> Layer weights frozen (`requires_grad=False`)
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Derivation Formula */}
         <div style={{ padding: 10, borderRadius: 8, background: "var(--bg)", border: "1px solid var(--border-subtle)" }}>
           <div style={{ fontSize: 10.5, textTransform: "uppercase", color: "var(--text-lo)", marginBottom: 4 }}>

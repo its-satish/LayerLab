@@ -153,6 +153,8 @@ class ProjectDatabase:
                 conn.execute("ALTER TABLE projects ADD COLUMN dataset_id TEXT")
             if "dataset_profile_json" not in cols:
                 conn.execute("ALTER TABLE projects ADD COLUMN dataset_profile_json TEXT")
+            if "import_provenance_json" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN import_provenance_json TEXT")
             # Crash recovery (FR-M14-10): mark orphaned in-flight runs interrupted on startup
             conn.execute("UPDATE runs SET status = 'interrupted' WHERE status IN ('running', 'queued')")
 
@@ -233,6 +235,7 @@ class ProjectDatabase:
             "dataset_profile": json.loads(row["dataset_profile_json"]) if row["dataset_profile_json"] else None,
             "dataset_draft": json.loads(row["dataset_draft_json"]) if row["dataset_draft_json"] else None,
             "task_card": json.loads(row["task_card_json"]) if row["task_card_json"] else None,
+            "import_provenance": json.loads(row["import_provenance_json"]) if row["import_provenance_json"] else None,
             "graph": active_graph,
             "versions": [dict(v) for v in versions],
             "created_at": row["created_at"],
@@ -264,6 +267,32 @@ class ProjectDatabase:
     def create_project(self, name: str, template_id: str | None = None, dataset_draft: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._conn() as conn:
             return self._create_project_in_conn(conn, name, template_id, dataset_draft)
+
+    def create_imported_project(
+        self,
+        name: str,
+        graph: dict[str, Any],
+        dataset_draft: dict[str, Any] | None,
+        import_provenance: dict[str, Any],
+    ) -> dict[str, Any]:
+        with self._conn() as conn:
+            proj = self._create_project_in_conn(conn, name, None, dataset_draft, explicit_graph=graph)
+            conn.execute(
+                "UPDATE projects SET import_provenance_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(import_provenance), _now_iso(), proj["id"]),
+            )
+            return self._get_project_in_conn(conn, proj["id"])  # type: ignore[return-value]
+
+    def set_import_provenance(self, project_id: str, import_provenance: dict[str, Any] | None) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            cur = self._get_project_in_conn(conn, project_id)
+            if cur is None:
+                return None
+            conn.execute(
+                "UPDATE projects SET import_provenance_json = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(import_provenance) if import_provenance is not None else None, _now_iso(), project_id),
+            )
+            return self._get_project_in_conn(conn, project_id)
 
     def get_project(self, project_id: str) -> dict[str, Any] | None:
         with self._conn() as conn:

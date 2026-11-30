@@ -24,8 +24,8 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 TABLE_EXTENSIONS = {".csv", ".tsv"}
 TEXT_EXTENSIONS = {".jsonl", ".txt"}
 
-MAX_UPLOAD_BYTES = 200 * 1024 * 1024  # 200 MiB uncompressed cap
-MAX_ARCHIVE_FILES = 20_000
+MAX_UPLOAD_BYTES = int(os.environ.get("LAYERLAB_MAX_UPLOAD_MB", "2048")) * 1024 * 1024  # 2 GiB default cap
+MAX_ARCHIVE_FILES = 100_000
 MAX_DECOMPRESSION_RATIO = 50.0
 
 
@@ -43,43 +43,57 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _extract_zip_handle(zf: zipfile.ZipFile, dest_dir: Path) -> list[Path]:
+    extracted: list[Path] = []
+    total_uncompressed = 0
+    dest_resolved = dest_dir.resolve()
+    infos = [i for i in zf.infolist() if not i.is_dir()]
+    if len(infos) > MAX_ARCHIVE_FILES:
+        raise ValueError(f"Archive exceeds max file count ({MAX_ARCHIVE_FILES})")
+    for info in infos:
+        rel = _sanitize_rel_path(info.filename)
+        if rel.parts[0] == "__MACOSX":
+            continue
+        total_uncompressed += max(info.file_size, 0)
+        if total_uncompressed > MAX_UPLOAD_BYTES:
+            raise ValueError(f"Decompressed archive exceeds cap ({MAX_UPLOAD_BYTES // (1024 * 1024)} MiB)")
+        comp_size = max(info.compress_size, 1)
+        if info.file_size / comp_size > MAX_DECOMPRESSION_RATIO and info.file_size > 1024 * 1024:
+            raise ValueError(
+                f"Archive bomb rejected: decompression ratio {info.file_size / comp_size:.1f}x > {MAX_DECOMPRESSION_RATIO}x on {info.filename}"
+            )
+        # Symlink check (Unix external_attr S_IFLNK = 0o120000)
+        if (info.external_attr >> 16) & 0o170000 == 0o120000:
+            raise ValueError(f"Symlink entry rejected in archive: {info.filename}")
+
+        target = (dest_dir / Path(*rel.parts)).resolve()
+        if os.path.commonpath([str(dest_resolved), str(target)]) != str(dest_resolved):
+            raise ValueError(f"Path jail violation during archive extraction: {info.filename}")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        member_bytes = 0
+        with zf.open(info, "r") as src_fh, target.open("wb") as out_fh:
+            while chunk := src_fh.read(1024 * 1024):
+                member_bytes += len(chunk)
+                if member_bytes > MAX_UPLOAD_BYTES:
+                    raise ValueError(f"Member {info.filename} exceeds max uncompressed size")
+                out_fh.write(chunk)
+        extracted.append(target)
+    return extracted
+
+
 def _safe_extract_zip(zip_bytes: bytes, dest_dir: Path) -> list[Path]:
     if len(zip_bytes) > MAX_UPLOAD_BYTES:
         raise ValueError(f"Archive exceeds upload size limit ({MAX_UPLOAD_BYTES // (1024 * 1024)} MiB)")
-    extracted: list[Path] = []
-    total_uncompressed = 0
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        infos = [i for i in zf.infolist() if not i.is_dir()]
-        if len(infos) > MAX_ARCHIVE_FILES:
-            raise ValueError(f"Archive exceeds max file count ({MAX_ARCHIVE_FILES})")
-        for info in infos:
-            rel = _sanitize_rel_path(info.filename)
-            if rel.parts[0] == "__MACOSX":
-                continue
-            total_uncompressed += max(info.file_size, 0)
-            if total_uncompressed > MAX_UPLOAD_BYTES:
-                raise ValueError(f"Decompressed archive exceeds cap ({MAX_UPLOAD_BYTES // (1024 * 1024)} MiB)")
-            comp_size = max(info.compress_size, 1)
-            if info.file_size / comp_size > MAX_DECOMPRESSION_RATIO and info.file_size > 1024 * 1024:
-                raise ValueError(
-                    f"Archive bomb rejected: decompression ratio {info.file_size / comp_size:.1f}x > {MAX_DECOMPRESSION_RATIO}x on {info.filename}"
-                )
-            # Symlink check (Unix external_attr S_IFLNK = 0o120000)
-            if (info.external_attr >> 16) & 0o170000 == 0o120000:
-                raise ValueError(f"Symlink entry rejected in archive: {info.filename}")
+        return _extract_zip_handle(zf, dest_dir)
 
-            target = (dest_dir / Path(*rel.parts)).resolve()
-            dest_resolved = dest_dir.resolve()
-            if os.path.commonpath([str(dest_resolved), str(target)]) != str(dest_resolved):
-                raise ValueError(f"Path jail violation during archive extraction: {info.filename}")
 
-            target.parent.mkdir(parents=True, exist_ok=True)
-            data = zf.read(info)
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise ValueError(f"Member {info.filename} exceeds max uncompressed size")
-            target.write_bytes(data)
-            extracted.append(target)
-    return extracted
+def _safe_extract_zip_file(zip_path: Path, dest_dir: Path) -> list[Path]:
+    if zip_path.stat().st_size > MAX_UPLOAD_BYTES:
+        raise ValueError(f"Archive exceeds upload size limit ({MAX_UPLOAD_BYTES // (1024 * 1024)} MiB)")
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        return _extract_zip_handle(zf, dest_dir)
 
 
 def _write_raw_files(files: list[tuple[str, bytes]], dest_dir: Path) -> list[Path]:
@@ -156,32 +170,44 @@ def _detect_modality_and_records(
     sizes: list[tuple[int, int]] = []
 
     if modality == "image":
-        # Check optional labels.csv mapping filename -> label
+        # Check optional CSV/TSV mapping filename or stem -> label
         label_map: dict[str, str] = {}
+        label_keys = (label_column, "label", "class", "diagnosis", "level", "grade", "target", "category")
         for csv_path in tbl_files:
+            delim = "\t" if csv_path.suffix.lower() == ".tsv" else ","
             with csv_path.open("r", encoding="utf-8-sig", newline="") as fh:
-                for row in csv.DictReader(fh):
-                    fn = row.get("filename") or row.get("file") or row.get("image") or row.get("path")
-                    lb = row.get(label_column or "label") or row.get("class")
-                    if fn and lb:
-                        label_map[Path(fn).name] = str(lb).strip()
+                for row in csv.DictReader(fh, delimiter=delim):
+                    fn = (
+                        row.get("filename")
+                        or row.get("file")
+                        or row.get("image")
+                        or row.get("path")
+                        or row.get("id_code")
+                        or row.get("image_id")
+                        or row.get("img_name")
+                    )
+                    lb = next((row.get(k) for k in label_keys if k and row.get(k) not in (None, "")), None)
+                    if fn and lb is not None:
+                        clean_lb = str(lb).strip()
+                        p_fn = Path(str(fn).strip())
+                        label_map[p_fn.name] = clean_lb
+                        label_map[p_fn.stem] = clean_lb
 
         for fp in img_files:
             rel = fp.relative_to(raw_dir)
             ext = fp.suffix.lower()
             extensions[ext] += 1
-            raw_bytes = fp.read_bytes()
-            digest = _sha256_bytes(raw_bytes)
+            with fp.open("rb") as f_bin:
+                digest = hashlib.file_digest(f_bin, "sha256").hexdigest()
             try:
-                with Image.open(io.BytesIO(raw_bytes)) as im:
+                with Image.open(fp) as im:
+                    w, h = im.size
                     im.verify()
-                with Image.open(io.BytesIO(raw_bytes)) as im2:
-                    w, h = im2.size
-                    sizes.append((w, h))
+                sizes.append((w, h))
             except (OSError, ValueError):
                 corrupt_files.append(rel.as_posix())
                 continue
-            label = label_map.get(fp.name) or _infer_label_from_filename(rel)
+            label = label_map.get(fp.name) or label_map.get(fp.stem) or _infer_label_from_filename(rel)
             items.append({
                 "id": f"item_{len(items)}",
                 "rel_path": rel.as_posix(),
@@ -693,11 +719,13 @@ def _build_preprocess_and_profile(
     return profile, preprocess, manifest, snapshot_hash
 
 
-def ingest_uploaded_dataset(
+def _finalize_ingested_dataset(
     db: ProjectDatabase,
-    name: str,
-    files: list[tuple[str, bytes]],
     *,
+    dataset_id: str,
+    name: str,
+    raw_dir: Path,
+    storage_dir: Path,
     override_modality: str | None = None,
     override_task: str | None = None,
     split_strategy: str = "stratified",
@@ -707,12 +735,6 @@ def ingest_uploaded_dataset(
     label_column: str | None = None,
     text_column: str | None = None,
 ) -> dict[str, Any]:
-    dataset_id = f"ds_{uuid.uuid4().hex[:10]}"
-    ds_dir = (db.data_dir / "datasets" / dataset_id).resolve()
-    raw_dir = ds_dir / "raw"
-    raw_dir.mkdir(parents=True, exist_ok=True)
-    _write_raw_files(files, raw_dir)
-
     detected = _detect_modality_and_records(
         raw_dir,
         override_modality=override_modality,
@@ -721,7 +743,7 @@ def ingest_uploaded_dataset(
         text_column=text_column,
     )
     if not detected["items"]:
-        raise ValueError("No valid non-corrupt samples could be parsed from uploaded dataset.")
+        raise ValueError("No valid non-corrupt samples could be parsed from dataset.")
 
     profile, preprocess, manifest, snapshot_hash = _build_preprocess_and_profile(
         dataset_id,
@@ -741,8 +763,97 @@ def ingest_uploaded_dataset(
         profile=profile,
         preprocess=preprocess,
         snapshot_hash=snapshot_hash,
-        storage_path=str(ds_dir),
+        storage_path=str(storage_dir),
         manifest=manifest,
+    )
+
+
+def ingest_uploaded_dataset(
+    db: ProjectDatabase,
+    name: str,
+    files: list[tuple[str, bytes]],
+    *,
+    override_modality: str | None = None,
+    override_task: str | None = None,
+    split_strategy: str = "stratified",
+    seed: int = 42,
+    target_image_size: int = 48,
+    max_seq_len: int = 64,
+    label_column: str | None = None,
+    text_column: str | None = None,
+) -> dict[str, Any]:
+    dataset_id = f"ds_{uuid.uuid4().hex[:10]}"
+    ds_dir = (db.data_dir / "datasets" / dataset_id).resolve()
+    raw_dir = ds_dir / "raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    _write_raw_files(files, raw_dir)
+    return _finalize_ingested_dataset(
+        db,
+        dataset_id=dataset_id,
+        name=name,
+        raw_dir=raw_dir,
+        storage_dir=ds_dir,
+        override_modality=override_modality,
+        override_task=override_task,
+        split_strategy=split_strategy,
+        seed=seed,
+        target_image_size=target_image_size,
+        max_seq_len=max_seq_len,
+        label_column=label_column,
+        text_column=text_column,
+    )
+
+
+def ingest_local_dataset(
+    db: ProjectDatabase,
+    local_path: str,
+    name: str | None = None,
+    *,
+    override_modality: str | None = None,
+    override_task: str | None = None,
+    split_strategy: str = "stratified",
+    seed: int = 42,
+    target_image_size: int = 48,
+    max_seq_len: int = 64,
+    label_column: str | None = None,
+    text_column: str | None = None,
+) -> dict[str, Any]:
+    """Ingest a local directory in-place (no copy) or a local .zip archive from disk."""
+    cleaned = local_path.strip().strip('"').strip("'")
+    if not cleaned:
+        raise ValueError("Provide a valid local folder or .zip file path.")
+    src = Path(cleaned).expanduser()
+    if not src.exists():
+        raise ValueError(f"Local path does not exist: {src}")
+
+    dataset_id = f"ds_{uuid.uuid4().hex[:10]}"
+    ds_name = (name or "").strip() or src.stem
+    if src.is_dir():
+        raw_dir = src.resolve()
+        storage_dir = raw_dir
+    elif src.is_file() and src.suffix.lower() == ".zip":
+        ds_dir = (db.data_dir / "datasets" / dataset_id).resolve()
+        raw_dir = ds_dir / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        _safe_extract_zip_file(src, raw_dir)
+        storage_dir = ds_dir
+    else:
+        raise ValueError("Local path must be a dataset directory or a .zip archive.")
+
+    return _finalize_ingested_dataset(
+        db,
+        dataset_id=dataset_id,
+        name=ds_name,
+        raw_dir=raw_dir,
+        storage_dir=storage_dir,
+        override_modality=override_modality,
+        override_task=override_task,
+        split_strategy=split_strategy,
+        seed=seed,
+        target_image_size=target_image_size,
+        max_seq_len=max_seq_len,
+        label_column=label_column,
+        text_column=text_column,
     )
 
 
@@ -761,7 +872,8 @@ def reprofile_dataset(
     ds = db.get_dataset(dataset_id)
     if ds is None:
         raise ValueError("Dataset not found")
-    raw_dir = Path(ds["storage_path"]) / "raw"
+    storage = Path(ds["storage_path"])
+    raw_dir = storage / "raw" if (storage / "raw").is_dir() else storage
     detected = _detect_modality_and_records(
         raw_dir,
         override_modality=override_modality or ds["modality"],

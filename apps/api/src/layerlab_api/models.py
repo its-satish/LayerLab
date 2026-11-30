@@ -22,6 +22,7 @@ class GraphNodeModel(BaseModel):
     locked_by: str | None = None
     frozen: bool = False
     pinned_shape: list[int | str] | None = None
+    provenance: dict[str, Any] | None = None
     position: PositionModel
     notes: str = ""
 
@@ -104,6 +105,16 @@ class DraftAutosaveRequest(BaseModel):
     dataset_draft: DatasetDraftModel | None = None
 
 
+class LoRAConfigModel(BaseModel):
+    enabled: bool = False
+    rank: int = Field(default=8, ge=1, le=256)
+    alpha: float = Field(default=16.0, gt=0.0, le=512.0)
+    dropout: float = Field(default=0.05, ge=0.0, lt=1.0)
+    target_modules: list[Literal["linear", "attention"]] = Field(default_factory=lambda: ["linear", "attention"])
+    bias: Literal["none", "lora_only", "all"] = "none"
+    merge_on_export: bool = True
+
+
 class ValidateRequest(BaseModel):
     project_id: str | None = None
     version_id: str | None = None
@@ -112,6 +123,7 @@ class ValidateRequest(BaseModel):
     dataset_draft: DatasetDraftModel | None = None
     max_tier: Literal["L1", "L2", "L3", "L4", "L5", "L6"] = "L5"
     smoke_steps: int = Field(default=2, ge=1, le=3)
+    lora_config: LoRAConfigModel | None = None
 
 
 class CodeEmitRequest(BaseModel):
@@ -120,6 +132,7 @@ class CodeEmitRequest(BaseModel):
     graph: GraphDocumentModel
     task_card: TaskCardModel | None = None
     dataset_draft: DatasetDraftModel | None = None
+    lora_config: LoRAConfigModel | None = None
 
 
 class CodeDiffRequest(BaseModel):
@@ -157,6 +170,19 @@ class SampleDatasetRequest(BaseModel):
     kind: Literal["vision_shapes", "text_topics", "tabular_synth", "tabular_reg_synth"] = "vision_shapes"
 
 
+class LocalDatasetRequest(BaseModel):
+    path: str
+    name: str | None = None
+    override_modality: Literal["image", "text", "tabular"] | None = None
+    override_task: Literal["image_classification", "text_classification", "tabular_classification", "tabular_regression"] | None = None
+    split_strategy: Literal["stratified", "grouped", "temporal", "random"] = "stratified"
+    seed: int = 42
+    target_image_size: int = Field(default=48, ge=16, le=512)
+    max_seq_len: int = Field(default=64, ge=8, le=1024)
+    label_column: str | None = None
+    text_column: str | None = None
+
+
 class ReprofileDatasetRequest(BaseModel):
     override_modality: Literal["image", "text", "tabular"] | None = None
     override_task: Literal["image_classification", "text_classification", "tabular_classification", "tabular_regression"] | None = None
@@ -188,6 +214,12 @@ class RunConfigModel(BaseModel):
     imbalance_mode: Literal["none", "class_weights", "focal", "label_smoothing"] = "none"
     loss: str = "cross_entropy"
     simulate_oom: bool = False
+    finetune_preset: Literal["full", "head_only", "freeze_by_depth", "lora"] = "full"
+    freeze_depth: int = Field(default=0, ge=0, le=100)
+    backbone_lr: float | None = Field(default=None, gt=0.0, le=1.0)
+    head_lr: float | None = Field(default=None, gt=0.0, le=1.0)
+    lora: LoRAConfigModel | None = None
+    checkpoint_path: str | None = None
 
 
 class StartRunRequest(BaseModel):
@@ -251,3 +283,41 @@ class GhostCommitRequest(BaseModel):
     task_card: TaskCardModel | None = None
     budget: SuggestionBudgetModel | None = None
     expected_out_shape: str | None = None
+
+
+class ImportZooRequest(BaseModel):
+    model_id: str
+    source_format: Literal["hf_safetensors", "timm_torchvision", "onnx", "keras"] | None = None
+    offline_mode: bool = True
+    hf_token: str | None = None
+    project_name: str | None = None
+    adapt_head: bool = False
+    target_num_classes: int | None = Field(default=None, ge=1)
+    run_roundtrip: bool = True
+
+
+class HeadAdaptRequest(BaseModel):
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    target_num_classes: int | None = Field(default=None, ge=1)
+    weight_map: list[dict[str, Any]] = Field(default_factory=list)
+    apply: bool = True
+
+
+class EditImpactRequest(BaseModel):
+    graph: GraphDocumentModel
+    node_id: str
+    new_arch_params: dict[str, Any] = Field(default_factory=dict)
+    action: Literal["edit", "delete"] = "edit"
+    weight_map: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class PresetsApplyRequest(BaseModel):
+    graph: GraphDocumentModel
+    preset: Literal["full", "head_only", "freeze_by_depth", "lora"]
+    freeze_depth: int = Field(default=2, ge=0, le=100)
+
+
+class CacheSettingsRequest(BaseModel):
+    offline_mode: bool | None = None
+    hf_token: str | None = None

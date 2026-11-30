@@ -18,6 +18,7 @@ export const LayerCategorySchema = z.enum([
   "reshape",
   "merge",
   "regularization",
+  "custom",
   "output",
 ]);
 export type LayerCategory = z.infer<typeof LayerCategorySchema>;
@@ -124,6 +125,7 @@ export const GraphNodeSchema = z.object({
   locked_by: z.string().nullable().default(null),
   frozen: z.boolean().default(false),
   pinned_shape: z.array(z.union([z.number().int(), z.string()])).nullable().default(null),
+  provenance: z.record(z.unknown()).optional(),
   position: z.object({
     x: z.number(),
     y: z.number(),
@@ -332,4 +334,81 @@ export interface GhostCommitResponse {
   eval: GraphEvalResult | null;
   error?: string | null;
   fix_options: string[];
+}
+
+export type FineTunePreset = "full" | "head_only" | "freeze_by_depth" | "lora";
+
+export interface LoRAConfig {
+  enabled: boolean;
+  rank: number;
+  alpha: number;
+  dropout: number;
+  target_modules: Array<"linear" | "attention">;
+  bias: "none" | "lora_only" | "all";
+  merge_on_export: boolean;
+}
+
+export type ImportFidelityTier = "exact" | "structural" | "best_effort";
+
+export interface WeightMapEntry {
+  node_id: string;
+  target_attr: string;
+  source_keys: string[];
+  target_keys: string[];
+  params_count: number;
+  status: "reused" | "reshaped" | "discarded" | "opaque";
+}
+
+export interface HeadAdaptationProposal {
+  detected_node_id: string;
+  detected_label: string;
+  current_catalog_id: string;
+  proposed_catalog_id: string;
+  before_shape: string;
+  after_shape: string;
+  reused_params: number;
+  discarded_params: number;
+  discarded_keys: string[];
+  compatible: boolean;
+}
+
+export interface RoundTripReport {
+  attempted: boolean;
+  passed: boolean;
+  weights_preserved: boolean;
+  max_abs_diff: number | null;
+  mean_abs_diff: number | null;
+  tolerance: number;
+  family: string | null;
+  error: string | null;
+}
+
+export interface ImportProvenance {
+  source_format: "hf_safetensors" | "timm_torchvision" | "onnx" | "keras" | string;
+  model_id: string;
+  family: string;
+  license: string;
+  fidelity_tier: ImportFidelityTier;
+  roundtrip_claimed: boolean;
+  roundtrip_report?: RoundTripReport | null;
+  checkpoint_path?: string | null;
+  warnings: string[];
+  weight_map: WeightMapEntry[];
+  imported_at: string;
+}
+
+export interface ModelZooEntry {
+  model_id: string;
+  name: string;
+  source_format: "hf_safetensors" | "timm_torchvision" | "onnx" | "keras";
+  family: string;
+  task: TaskKind;
+  fidelity_tier: ImportFidelityTier;
+  license: string;
+  params_estimate: number;
+  input_shape: Array<number | string>;
+  input_layout: TensorLayout;
+  cached: boolean;
+  cache_sha256?: string | null;
+  description: string;
 }

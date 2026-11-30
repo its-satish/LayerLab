@@ -337,12 +337,207 @@ _HELPER_DEFS: dict[str, str] = {
         else:
             pooled = x
         return self.fc(pooled)""",
+
+    "LayerLabOpaqueModule": """class LayerLabOpaqueModule(nn.Module):
+    \"\"\"Best-effort placeholder for unsupported ONNX / Keras operations (FR-M06-07 / FR-M08-03).\"\"\"
+
+    def __init__(self, op_name: str, target_shape: tuple[int, ...]) -> None:
+        super().__init__()
+        self.op_name = op_name
+        self.target_shape = target_shape
+        self.opaque_marker = nn.Parameter(torch.zeros(1), requires_grad=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not self.target_shape:
+            return x
+        batch = x.size(0)
+        flat = x.reshape(batch, -1)
+        need = 1
+        for d in self.target_shape:
+            need *= max(int(d), 1)
+        cur = flat.size(1)
+        if cur >= need:
+            adapted = flat[:, :need]
+        else:
+            pad = torch.zeros(batch, need - cur, dtype=x.dtype, device=x.device)
+            adapted = torch.cat((flat, pad), dim=1)
+        return adapted.reshape(batch, *self.target_shape)""",
+
+    "LayerLabLoRALinear": """class LayerLabLoRALinear(nn.Module):
+    \"\"\"Low-Rank Adaptation (LoRA) wrapper for Linear layers with exact merge support (FR-M06-08).\"\"\"
+
+    def __init__(
+        self,
+        base: nn.Linear,
+        rank: int = 8,
+        alpha: float = 16.0,
+        dropout: float = 0.05,
+        bias_mode: str = "none",
+    ) -> None:
+        super().__init__()
+        self.base = base
+        self.rank = max(1, int(rank))
+        self.alpha = float(alpha)
+        self.scaling = self.alpha / self.rank
+        self.merged = False
+        self.base.weight.requires_grad_(False)
+        if self.base.bias is not None:
+            self.base.bias.requires_grad_(bias_mode == "all")
+        self.lora_drop = nn.Dropout(p=float(dropout)) if dropout > 0.0 else nn.Identity()
+        self.lora_A = nn.Parameter(torch.empty(self.rank, base.in_features))
+        self.lora_B = nn.Parameter(torch.zeros(base.out_features, self.rank))
+        nn.init.kaiming_uniform_(self.lora_A, a=5 ** 0.5)
+        if bias_mode in ("lora_only", "all") and self.base.bias is None:
+            self.lora_bias = nn.Parameter(torch.zeros(base.out_features))
+        else:
+            self.register_parameter("lora_bias", None)
+
+    def merge(self) -> None:
+        if self.merged:
+            return
+        with torch.no_grad():
+            delta = (self.lora_B @ self.lora_A) * self.scaling
+            self.base.weight.add_(delta)
+            if self.lora_bias is not None:
+                if self.base.bias is None:
+                    self.base.bias = nn.Parameter(self.lora_bias.detach().clone())
+                else:
+                    self.base.bias.add_(self.lora_bias)
+        self.merged = True
+
+    def unmerge(self) -> None:
+        if not self.merged:
+            return
+        with torch.no_grad():
+            delta = (self.lora_B @ self.lora_A) * self.scaling
+            self.base.weight.sub_(delta)
+            if self.lora_bias is not None and self.base.bias is not None:
+                self.base.bias.sub_(self.lora_bias)
+        self.merged = False
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        out = self.base(x)
+        if not self.merged:
+            lora_out = torch.nn.functional.linear(
+                torch.nn.functional.linear(self.lora_drop(x), self.lora_A),
+                self.lora_B,
+            ) * self.scaling
+            out = out + lora_out
+            if self.lora_bias is not None:
+                out = out + self.lora_bias
+        return out""",
+
+    "LayerLabLoRAAttention": """class LayerLabLoRAAttention(nn.Module):
+    \"\"\"LoRA-enabled Multi-Head Attention adapting Q, V, and output projections (FR-M06-08).\"\"\"
+
+    def __init__(
+        self,
+        embed_dim: int,
+        num_heads: int,
+        dropout: float = 0.0,
+        bias: bool = True,
+        causal: bool = False,
+        rank: int = 8,
+        alpha: float = 16.0,
+        lora_dropout: float = 0.05,
+        bias_mode: str = "none",
+    ) -> None:
+        super().__init__()
+        self.embed_dim = embed_dim
+        self.num_heads = num_heads
+        self.head_dim = embed_dim // num_heads
+        self.causal = causal
+        self.attn_dropout = float(dropout)
+        self.q_proj = LayerLabLoRALinear(nn.Linear(embed_dim, embed_dim, bias=bias), rank, alpha, lora_dropout, bias_mode)
+        self.k_proj = nn.Linear(embed_dim, embed_dim, bias=bias)
+        self.k_proj.requires_grad_(False)
+        self.v_proj = LayerLabLoRALinear(nn.Linear(embed_dim, embed_dim, bias=bias), rank, alpha, lora_dropout, bias_mode)
+        self.out_proj = LayerLabLoRALinear(nn.Linear(embed_dim, embed_dim, bias=bias), rank, alpha, lora_dropout, bias_mode)
+
+    def merge(self) -> None:
+        self.q_proj.merge()
+        self.v_proj.merge()
+        self.out_proj.merge()
+
+    def unmerge(self) -> None:
+        self.q_proj.unmerge()
+        self.v_proj.unmerge()
+        self.out_proj.unmerge()
+
+    def forward(self, query: torch.Tensor, key_value: torch.Tensor | None = None) -> torch.Tensor:
+        kv = query if key_value is None else key_value
+        bsz, t_q, d = query.shape
+        t_k = kv.size(1)
+        q = self.q_proj(query).view(bsz, t_q, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(kv).view(bsz, t_k, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(kv).view(bsz, t_k, self.num_heads, self.head_dim).transpose(1, 2)
+        attn = torch.nn.functional.scaled_dot_product_attention(
+            q,
+            k,
+            v,
+            dropout_p=self.attn_dropout if self.training else 0.0,
+            is_causal=bool(self.causal and t_q == t_k),
+        )
+        merged = attn.transpose(1, 2).contiguous().view(bsz, t_q, d)
+        return self.out_proj(merged)""",
 }
 
 
-def _emit_init_expr(entry: dict[str, Any], helpers_needed: set[str]) -> str:
+def _emit_init_expr(
+    entry: dict[str, Any],
+    helpers_needed: set[str],
+    lora_config: dict[str, Any] | None = None,
+) -> tuple[str, bool]:
+    """Emit constructor expression and return (expr, is_lora_adapted)."""
     cid = entry["catalog_id"]
     p = entry["resolved_params"]
+    lora_on = bool(lora_config and lora_config.get("enabled")) and not bool(entry.get("frozen", False))
+    lora_targets = set(lora_config.get("target_modules") or ["linear", "attention"]) if lora_on else set()
+    lora_r = int((lora_config or {}).get("rank", 8))
+    lora_alpha = float((lora_config or {}).get("alpha", 16.0))
+    lora_drop = float((lora_config or {}).get("dropout", 0.05))
+    lora_bias = str((lora_config or {}).get("bias", "none"))
+
+    if cid in ("multihead_attention", "self_attention", "cross_attention", "flash_attention"):
+        causal = cid == "self_attention" and bool(p.get("causal", False))
+        if lora_on and "attention" in lora_targets:
+            helpers_needed.add("LayerLabLoRALinear")
+            helpers_needed.add("LayerLabLoRAAttention")
+            expr = (
+                f"LayerLabLoRAAttention(embed_dim={int(p.get('embed_dim', 256))}, "
+                f"num_heads={int(p.get('num_heads', 8))}, dropout={float(p.get('dropout', 0.1))}, "
+                f"bias={bool(p.get('bias', True))}, causal={causal}, "
+                f"rank={lora_r}, alpha={lora_alpha}, lora_dropout={lora_drop}, bias_mode={lora_bias!r})"
+            )
+            return expr, True
+        helpers_needed.add("LayerLabMultiheadAttention")
+        expr = (
+            f"LayerLabMultiheadAttention(embed_dim={int(p.get('embed_dim', 256))}, "
+            f"num_heads={int(p.get('num_heads', 8))}, dropout={float(p.get('dropout', 0.1))}, "
+            f"bias={bool(p.get('bias', True))}, causal={causal})"
+        )
+        return expr, False
+
+    if cid == "linear":
+        base_expr = f"nn.Linear({int(p.get('in_features', 256))}, {int(p.get('out_features', 256))}, bias={bool(p.get('bias', True))})"
+        if lora_on and "linear" in lora_targets:
+            helpers_needed.add("LayerLabLoRALinear")
+            return (
+                f"LayerLabLoRALinear({base_expr}, rank={lora_r}, alpha={lora_alpha}, dropout={lora_drop}, bias_mode={lora_bias!r})",
+                True,
+            )
+        return base_expr, False
+
+    if cid == "custom_module":
+        helpers_needed.add("LayerLabOpaqueModule")
+        op_name = str(p.get("op_name", "OpaqueOp"))
+        out_shape = tuple(int(v) for v in (p.get("output_shape") or []) if int(v) > 0)
+        return f"LayerLabOpaqueModule(op_name={op_name!r}, target_shape={out_shape!r})", False
+
+    return _emit_base_init_expr(cid, p, helpers_needed), False
+
+
+def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) -> str:
 
     if cid in ("input_image", "input_sequence", "input_tabular", "input_audio"):
         return "nn.Identity()"
@@ -454,14 +649,6 @@ def _emit_init_expr(entry: dict[str, Any], helpers_needed: set[str]) -> str:
         return f"nn.Softmax(dim={int(p.get('dim', -1))})"
     if cid == "log_softmax":
         return f"nn.LogSoftmax(dim={int(p.get('dim', -1))})"
-    if cid in ("multihead_attention", "self_attention", "cross_attention", "flash_attention"):
-        helpers_needed.add("LayerLabMultiheadAttention")
-        causal = cid == "self_attention" and bool(p.get("causal", False))
-        return (
-            f"LayerLabMultiheadAttention(embed_dim={int(p.get('embed_dim', 256))}, "
-            f"num_heads={int(p.get('num_heads', 8))}, dropout={float(p.get('dropout', 0.1))}, "
-            f"bias={bool(p.get('bias', True))}, causal={causal})"
-        )
     if cid in ("lstm", "gru", "rnn"):
         helpers_needed.add("LayerLabRecurrent")
         return (
@@ -469,8 +656,6 @@ def _emit_init_expr(entry: dict[str, Any], helpers_needed: set[str]) -> str:
             f"hidden_size={int(p.get('hidden_size', 256))}, num_layers={int(p.get('num_layers', 1))}, "
             f"bidirectional={bool(p.get('bidirectional', False))}, dropout={float(p.get('dropout', 0.0))})"
         )
-    if cid == "linear":
-        return f"nn.Linear({int(p.get('in_features', 256))}, {int(p.get('out_features', 256))}, bias={bool(p.get('bias', True))})"
     if cid == "bilinear":
         return f"nn.Bilinear({int(p.get('in1_features', 64))}, {int(p.get('in2_features', 64))}, {int(p.get('out_features', 64))}, bias={bool(p.get('bias', True))})"
     if cid == "embedding":
@@ -578,12 +763,15 @@ def emit_pytorch_module(
     class_name: str = "LayerLabModel",
     project_name: str = "LayerLab Architecture",
     eval_res: dict[str, Any] | None = None,
+    lora_config: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Emit deterministic, typed, LibCST-normalized PyTorch code + exact node line spans."""
+    """Emit deterministic, typed, LibCST-normalized PyTorch code + exact node line spans (FR-M06-08 PEFT aware)."""
     ir = build_typed_ir(graph, task_card, eval_res)
     helpers_needed: set[str] = set()
     init_lines: list[str] = []
     forward_lines: list[str] = []
+    lora_on = bool(lora_config and lora_config.get("enabled"))
+    lora_adapted_nodes: list[str] = []
 
     for entry in ir["nodes"]:
         note_comment = f"  # Note: {entry['notes'].splitlines()[0]}" if entry["notes"].strip() else ""
@@ -597,9 +785,16 @@ def emit_pytorch_module(
             )
             continue
 
-        expr = _emit_init_expr(entry, helpers_needed)
+        if entry["catalog_id"] == "custom_module":
+            op_name = entry["resolved_params"].get("op_name", "OpaqueOp")
+            init_lines.append(f"        # Custom / Opaque Module: {op_name} (best-effort declared shape)")
+
+        expr, is_lora_adapted = _emit_init_expr(entry, helpers_needed, lora_config=lora_config)
+        if is_lora_adapted:
+            lora_adapted_nodes.append(entry["id"])
         init_lines.append(f"        self.{entry['attr_name']} = {expr}{note_comment}")
-        if entry["frozen"]:
+        is_head = str(entry["catalog_id"]).startswith("head_")
+        if entry["frozen"] or (lora_on and not is_lora_adapted and not is_head):
             init_lines.append(f"        self.{entry['attr_name']}.requires_grad_(False)")
 
         args_str = _emit_forward_args(entry) if entry["in_bindings"] else (ir["inputs"][0]["arg_name"] if ir["inputs"] else "x")
@@ -619,11 +814,17 @@ def emit_pytorch_module(
         ret_expr = "(" + ", ".join(o["var_name"] for o in ir["outputs"]) + ")"
 
     task_summary = f"Task: {task_card['task']} ({task_card['modality']})" if task_card else "Task: custom architecture"
+    peft_note = (
+        f"\n    LoRA Enabled: rank={lora_config.get('rank', 8)}, alpha={lora_config.get('alpha', 16.0)}, "
+        f"targets={lora_config.get('target_modules', ['linear', 'attention'])} ({len(lora_adapted_nodes)} adapted layers)"
+        if lora_on
+        else ""
+    )
     doc_lines = [
         f'    """{project_name} ({class_name}).',
         "",
         f"    {task_summary}",
-        f"    Estimated Params: {ir['total_params']:,} | Estimated FLOPs: {ir['total_flops']:,}",
+        f"    Estimated Params: {ir['total_params']:,} | Estimated FLOPs: {ir['total_flops']:,}{peft_note}",
         '    Generated deterministically from LayerLab Typed IR v1.0.',
         '    """',
     ]
@@ -651,6 +852,23 @@ def emit_pytorch_module(
     if forward_lines:
         parts.append(f"        return {ret_expr}")
 
+    if lora_on:
+        parts.extend([
+            "",
+            "    def merge_lora(self) -> None:",
+            "        for m in self.modules():",
+            "            if hasattr(m, 'merge') and callable(m.merge):",
+            "                m.merge()",
+            "",
+            "    def unmerge_lora(self) -> None:",
+            "        for m in self.modules():",
+            "            if hasattr(m, 'unmerge') and callable(m.unmerge):",
+            "                m.unmerge()",
+            "",
+            "    def get_lora_state_dict(self) -> dict[str, torch.Tensor]:",
+            "        return {k: v.detach().cpu().contiguous() for k, v in self.state_dict().items() if 'lora_' in k}",
+        ])
+
     raw_code = "\n".join(parts) + "\n"
     # Normalize CST via LibCST for deterministic output (FR-M06-06)
     formatted_code = cst.parse_module(raw_code).code
@@ -676,6 +894,8 @@ def emit_pytorch_module(
         "ir": ir,
         "code": formatted_code,
         "node_line_spans": node_line_spans,
+        "lora_enabled": lora_on,
+        "lora_adapted_nodes": lora_adapted_nodes,
     }
 
 

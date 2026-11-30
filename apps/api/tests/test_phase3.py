@@ -115,6 +115,36 @@ def test_leakage_detection_and_dedupe(isolated_client: TestClient) -> None:
     assert fixed.json()["profile"]["quality"]["leakage"] == 0
 
 
+def test_local_folder_and_csv_stem_ingestion(isolated_client: TestClient, tmp_path: Path) -> None:
+    """Verify local folder ingestion without copying plus CSV id_code/diagnosis stem matching."""
+    local_dir = tmp_path / "ddr_local"
+    imgs_dir = local_dir / "images"
+    imgs_dir.mkdir(parents=True)
+    mixed = generate_mixed_format_image_files(count_per_class=2, size=32)[:6]
+    csv_rows = ["id_code,diagnosis"]
+    for idx, (_rel, content) in enumerate(mixed):
+        stem = f"sample_{idx}"
+        (imgs_dir / f"{stem}.png").write_bytes(content)
+        csv_rows.append(f"{stem},{idx % 3}")
+    (local_dir / "labels.csv").write_text("\n".join(csv_rows), encoding="utf-8")
+
+    r_loc = isolated_client.post(
+        "/api/datasets/local",
+        json={"path": str(local_dir), "name": "DDR Local", "target_image_size": 224},
+    )
+    assert r_loc.status_code == 200, r_loc.text
+    ds_loc = r_loc.json()
+    assert ds_loc["storage_path"] == str(local_dir.resolve())
+    assert ds_loc["profile"]["classes"]["num"] == 3
+    assert ds_loc["profile"]["input"]["shape"] == ["B", 3, 224, 224]
+
+    reprof = isolated_client.post(
+        f"/api/datasets/{ds_loc['id']}/profile",
+        json={"target_image_size": 224},
+    )
+    assert reprof.status_code == 200
+
+
 def test_t1_end_to_end_vision_loop_and_t10_t12_t13(isolated_client: TestClient, tmp_path: Path) -> None:
     """PRD T1 (mixed image upload -> baseline -> train -> test 10 files -> export + run) plus T10, T12, T13."""
     mixed = generate_mixed_format_image_files(count_per_class=16, size=48)

@@ -17,6 +17,7 @@ from .db import ProjectDatabase
 from .diagnostics import collect_diagnostics
 from .engine import IncrementalShapeEngine
 from .evaluation import evaluate_classification, evaluate_regression
+from .importer import apply_finetune_preset
 from .validation import run_validation_ladder
 
 
@@ -213,16 +214,82 @@ emit({"type": "status", "status": "running", "device": str(device), "train_count
 def build_model_and_opt(eff_bs):
     torch.manual_seed(seed)
     m = LayerLabModel().to(device)
-    params = [p for p in m.parameters() if p.requires_grad]
+    pre_spec_path = artifact_dir / "pretrained_spec.json"
+    if pre_spec_path.exists():
+        from safetensors.torch import load_file as st_load
+        pspec = json.loads(pre_spec_path.read_text(encoding="utf-8"))
+        ckpt = Path(pspec.get("checkpoint_path", ""))
+        kmap = pspec.get("weight_key_map") or {}
+        if ckpt.exists() and kmap:
+            raw_sd = st_load(str(ckpt), device="cpu")
+            cur_sd = m.state_dict()
+            loaded_sd = {}
+            for src_k, dst_k in kmap.items():
+                if src_k not in raw_sd:
+                    continue
+                t = raw_sd[src_k]
+                if dst_k in cur_sd and cur_sd[dst_k].shape == t.shape:
+                    loaded_sd[dst_k] = t.clone()
+                else:
+                    # Remap standard Linear / MHA keys into LoRA-wrapped targets
+                    parts = dst_k.split(".")
+                    attr = parts[0]
+                    sub = ".".join(parts[1:])
+                    alt_k = f"{attr}.base.{sub}"
+                    if alt_k in cur_sd and cur_sd[alt_k].shape == t.shape:
+                        loaded_sd[alt_k] = t.clone()
+                    elif sub == "mha.in_proj_weight" and f"{attr}.q_proj.base.weight" in cur_sd:
+                        d3 = t.shape[0] // 3
+                        loaded_sd[f"{attr}.q_proj.base.weight"] = t[:d3].clone()
+                        loaded_sd[f"{attr}.k_proj.weight"] = t[d3 : 2 * d3].clone()
+                        loaded_sd[f"{attr}.v_proj.base.weight"] = t[2 * d3 :].clone()
+                    elif sub == "mha.in_proj_bias" and f"{attr}.q_proj.base.bias" in cur_sd:
+                        d3 = t.shape[0] // 3
+                        loaded_sd[f"{attr}.q_proj.base.bias"] = t[:d3].clone()
+                        loaded_sd[f"{attr}.k_proj.bias"] = t[d3 : 2 * d3].clone()
+                        loaded_sd[f"{attr}.v_proj.base.bias"] = t[2 * d3 :].clone()
+                    elif sub == "mha.out_proj.weight" and f"{attr}.out_proj.base.weight" in cur_sd:
+                        loaded_sd[f"{attr}.out_proj.base.weight"] = t.clone()
+                    elif sub == "mha.out_proj.bias" and f"{attr}.out_proj.base.bias" in cur_sd:
+                        loaded_sd[f"{attr}.out_proj.base.bias"] = t.clone()
+            if loaded_sd:
+                m.load_state_dict(loaded_sd, strict=False)
+                m.to(device)
+                emit({"type": "log", "message": f"Loaded {len(loaded_sd)} pretrained tensors from {ckpt.name}."})
+
+    head_attrs = set(cfg.get("head_attrs") or [])
+    bb_lr = cfg.get("backbone_lr")
+    hd_lr = cfg.get("head_lr")
     opt_name = cfg.get("optimizer", "adamw").lower()
-    if not params:
+
+    if bb_lr is not None or hd_lr is not None:
+        bb_params, hd_params = [], []
+        for pname, ptensor in m.named_parameters():
+            if not ptensor.requires_grad:
+                continue
+            top_attr = pname.split(".")[0]
+            if top_attr in head_attrs:
+                hd_params.append(ptensor)
+            else:
+                bb_params.append(ptensor)
+        param_groups = []
+        if bb_params:
+            param_groups.append({"params": bb_params, "lr": float(bb_lr or lr)})
+        if hd_params:
+            param_groups.append({"params": hd_params, "lr": float(hd_lr or lr)})
+        opt_target = param_groups
+    else:
+        trainable = [p for p in m.parameters() if p.requires_grad]
+        opt_target = trainable if trainable else []
+
+    if not opt_target:
         opt = None
     elif opt_name == "sgd":
-        opt = torch.optim.SGD(params, lr=lr, momentum=0.9, weight_decay=weight_decay)
+        opt = torch.optim.SGD(opt_target, lr=lr, momentum=0.9, weight_decay=weight_decay)
     elif opt_name == "adam":
-        opt = torch.optim.Adam(params, lr=lr, weight_decay=weight_decay)
+        opt = torch.optim.Adam(opt_target, lr=lr, weight_decay=weight_decay)
     else:
-        opt = torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay)
+        opt = torch.optim.AdamW(opt_target, lr=lr, weight_decay=weight_decay)
     sched_name = cfg.get("scheduler", "cosine").lower()
     steps_per_ep = max(1, math.ceil(len(train_items) / eff_bs))
     total_steps = max(1, epochs * steps_per_ep)
@@ -361,6 +428,19 @@ while True:
             save_file(last_state, str(artifact_dir / "model_best.safetensors"))
             final_val_logits = ep_logits
             final_val_targets = ep_targets
+
+        if hasattr(model, "get_lora_state_dict"):
+            from safetensors.torch import load_file as st_load_best
+            best_m = LayerLabModel()
+            best_m.load_state_dict(st_load_best(str(artifact_dir / "model_best.safetensors")), strict=True)
+            lora_sd = best_m.get_lora_state_dict()
+            if lora_sd:
+                save_file(lora_sd, str(artifact_dir / "adapter_model.safetensors"))
+                (artifact_dir / "adapter_config.json").write_text(json.dumps(cfg.get("lora") or {}, indent=2), encoding="utf-8")
+            if (cfg.get("lora") or {}).get("merge_on_export", True) and hasattr(best_m, "merge_lora"):
+                best_m.merge_lora()
+                merged_sd = {k: v.detach().cpu().contiguous() for k, v in best_m.state_dict().items()}
+                save_file(merged_sd, str(artifact_dir / "model_merged.safetensors"))
         break
 
     except RuntimeError as exc:
@@ -481,13 +561,31 @@ class RunManager:
         if ds["profile"]["status"] == "blocked_leakage":
             raise ValueError("Training blocked: dataset contains cross-split leakage duplicates. Click Dedupe Leakage first.")
 
-        # Enforce PRD §12 L1-L4 gate before training starts
+        preset = str(config.get("finetune_preset", "full"))
+        freeze_depth = int(config.get("freeze_depth", 0))
+        lora_cfg = dict(config.get("lora") or {})
+        if preset == "lora" and not lora_cfg.get("enabled"):
+            lora_cfg = {
+                "enabled": True,
+                "rank": int(lora_cfg.get("rank", 8)),
+                "alpha": float(lora_cfg.get("alpha", 16.0)),
+                "dropout": float(lora_cfg.get("dropout", 0.05)),
+                "target_modules": list(lora_cfg.get("target_modules") or ["linear", "attention"]),
+                "bias": str(lora_cfg.get("bias", "none")),
+                "merge_on_export": bool(lora_cfg.get("merge_on_export", True)),
+            }
+            config["lora"] = lora_cfg
+
+        working_graph = apply_finetune_preset(proj["graph"], preset, freeze_depth=freeze_depth)["graph"]
+
+        # Enforce PRD §12 L1-L4 gate (adapter-aware when LoRA active) before training starts
         ladder = run_validation_ladder(
-            proj["graph"],
+            working_graph,
             proj.get("task_card"),
             dataset_draft=proj.get("dataset_draft"),
             max_tier="L4",
             preprocess_contract=ds["preprocess"],
+            lora_config=lora_cfg if lora_cfg.get("enabled") else None,
         )
         if not ladder["passed"]:
             raise ValueError(
@@ -499,11 +597,12 @@ class RunManager:
         artifact_dir.mkdir(parents=True, exist_ok=True)
 
         emitted = emit_pytorch_module(
-            proj["graph"],
+            working_graph,
             task_card=proj.get("task_card"),
             class_name="LayerLabModel",
             project_name=proj["name"],
             eval_res=ladder["l1"]["eval"],
+            lora_config=lora_cfg if lora_cfg.get("enabled") else None,
         )
         preprocess_code = emit_preprocess_module(
             proj.get("dataset_draft"),
@@ -512,10 +611,22 @@ class RunManager:
             preprocess_contract=ds["preprocess"],
         )
 
+        head_attrs = [n["attr_name"] for n in emitted["ir"]["nodes"] if str(n["catalog_id"]).startswith("head_")]
+        run_cfg_payload = {**config, "head_attrs": head_attrs}
+
         (artifact_dir / "model.py").write_text(emitted["code"], encoding="utf-8")
         (artifact_dir / "preprocess.py").write_text(preprocess_code, encoding="utf-8")
-        (artifact_dir / "run_config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+        (artifact_dir / "run_config.json").write_text(json.dumps(run_cfg_payload, indent=2), encoding="utf-8")
         (artifact_dir / "manifest_snapshot.json").write_text(json.dumps(ds["manifest"]), encoding="utf-8")
+
+        imp = proj.get("import_provenance") or {}
+        ckpt_path = config.get("checkpoint_path") or imp.get("checkpoint_path")
+        kmap = imp.get("weight_key_map") or {}
+        if ckpt_path and kmap:
+            (artifact_dir / "pretrained_spec.json").write_text(
+                json.dumps({"checkpoint_path": ckpt_path, "weight_key_map": kmap}),
+                encoding="utf-8",
+            )
 
         diag = collect_diagnostics()
         req_dev = str(config.get("device", "auto"))

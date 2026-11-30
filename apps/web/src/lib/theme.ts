@@ -11,6 +11,7 @@ export const CATEGORY_COLORS: Record<LayerCategory, string> = {
   regularization: "#64748B",
   merge: "#5EEAD4",
   reshape: "#38BDF8",
+  custom: "#F59E0B",
   output: "#FB7185",
 };
 
