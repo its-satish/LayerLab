@@ -4,6 +4,7 @@ import type {
   InverseSolveResult,
   LayerDescriptor,
   NodeEvalResult,
+  SuggestionBudget,
   TaskCard,
 } from "@layerlab/protocol";
 import { CatalogIndex, dimAsInt, formatShape } from "@layerlab/shape-engine";
@@ -23,6 +24,8 @@ interface InspectorPanelProps {
   nodeEval: NodeEvalResult | null;
   catalogIndex: CatalogIndex;
   taskCard: TaskCard | null;
+  budget: SuggestionBudget | null;
+  onChangeBudget: (budget: SuggestionBudget | null) => void;
   emittedCode: CodeEmitResponse | null;
   codeLoading: boolean;
   diffText: string;
@@ -31,6 +34,7 @@ interface InspectorPanelProps {
   onUpdateParam: (nodeId: string, paramName: string, value: unknown, affectsShape: boolean) => void;
   onUpdateNotes: (nodeId: string, notes: string) => void;
   onAppendNextLayer: (fromNodeId: string, nextDesc: LayerDescriptor) => void;
+  onSuggestGhosts: (anchorNodeId: string) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -42,6 +46,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   nodeEval,
   catalogIndex,
   taskCard,
+  budget,
+  onChangeBudget,
   emittedCode,
   codeLoading,
   diffText,
@@ -50,6 +56,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpdateParam,
   onUpdateNotes,
   onAppendNextLayer,
+  onSuggestGhosts,
 }) => {
   const [unlockedParams, setUnlockedParams] = useState<Set<string>>(() => new Set());
   const [targetH, setTargetH] = useState(28);
@@ -428,12 +435,54 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           </div>
         )}
 
-        {/* Valid Next Layers (FR-M01-14) */}
-        {validNextLayers.length > 0 && (
-          <div style={{ display: "grid", gap: 6 }}>
-            <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-lo)", textTransform: "uppercase", display: "flex", alignItems: "center", gap: 5 }}>
-              <Sparkles size={12} color="var(--cyan)" /> Valid Next Layers
-            </div>
+        {/* Valid Next Layers & M05 Ghost Tree (FR-M01-14, FR-M05-01, FR-M05-07) */}
+        <div style={{ display: "grid", gap: 8, padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
+            <span style={{ fontSize: 11, fontWeight: 600, color: "var(--text-mid)", textTransform: "uppercase", display: "flex", alignItems: "center", gap: 5 }}>
+              <Sparkles size={12} color="var(--primary)" /> Ghost Lookahead & Budget
+            </span>
+            <button
+              className="btn btn-primary"
+              style={{ height: 24, padding: "0 9px", fontSize: 11 }}
+              onClick={() => onSuggestGhosts(node.id)}
+              title="Open Depth-3 Ghost Tree on canvas (M05)"
+            >
+              <Sparkles size={11} /> Ghosts (D3)
+            </button>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+            <label style={{ display: "grid", gap: 3, fontSize: 10.5, color: "var(--text-lo)" }}>
+              Max Params
+              <input
+                type="number"
+                className="input-field mono"
+                style={{ height: 26, fontSize: 11 }}
+                placeholder="No limit"
+                value={budget?.max_params ?? ""}
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  onChangeBudget({ ...(budget ?? {}), max_params: Number.isFinite(v) && v > 0 ? v : null });
+                }}
+              />
+            </label>
+            <label style={{ display: "grid", gap: 3, fontSize: 10.5, color: "var(--text-lo)" }}>
+              Max VRAM (MB)
+              <input
+                type="number"
+                className="input-field mono"
+                style={{ height: 26, fontSize: 11 }}
+                placeholder="No limit"
+                value={budget?.max_vram_mb ?? ""}
+                onChange={(e) => {
+                  const v = parseFloat(e.target.value);
+                  onChangeBudget({ ...(budget ?? {}), max_vram_mb: Number.isFinite(v) && v > 0 ? v : null });
+                }}
+              />
+            </label>
+          </div>
+
+          {validNextLayers.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
               {validNextLayers.map((nl) => (
                 <button
@@ -446,8 +495,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
                 </button>
               ))}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Notes (train-time / annotation) */}
         <label style={{ display: "grid", gap: 4, fontSize: 11.5 }}>

@@ -30,6 +30,8 @@ from .models import (
     CodeEmitRequest,
     DatasetDraftModel,
     DraftAutosaveRequest,
+    GhostCommitRequest,
+    GhostSuggestRequest,
     InverseSolveRequestModel,
     LayerLabProjectFile,
     ProjectCreateRequest,
@@ -43,6 +45,7 @@ from .models import (
     VersionSnapshotRequest,
     VramEstimateRequest,
 )
+from .suggestions import commit_ghost_chain, suggest_ghosts
 from .templates import TEMPLATES, build_task_card
 from .testbench import run_testbench_batch, run_testbench_quick_sample
 from .training import RunManager, estimate_vram_mb
@@ -293,6 +296,40 @@ def codegen_diff(req: CodeDiffRequest) -> dict:
         "current_code": emitted["code"],
         "diff": compute_unified_diff(req.previous_code, emitted["code"]),
     }
+
+
+@app.get("/api/suggestions/profiles")
+def get_suggestion_profiles() -> dict[str, Any]:
+    return {"catalog_version": default_catalog.version, "profiles": default_catalog.scoring_profiles}
+
+
+@app.post("/api/suggestions/ghosts")
+def suggestions_ghosts(req: GhostSuggestRequest) -> dict[str, Any]:
+    try:
+        return suggest_ghosts(
+            graph=req.graph.model_dump(),
+            anchor=req.anchor.model_dump(),
+            task_card=req.task_card.model_dump() if req.task_card else None,
+            budget=req.budget.model_dump() if req.budget else None,
+            max_depth=req.max_depth,
+            beam_width=req.beam_width,
+            scoring_profile_override=req.scoring_profile_override,
+            recent_layer_ids=req.recent_layer_ids,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/suggestions/commit")
+def suggestions_commit(req: GhostCommitRequest) -> dict[str, Any]:
+    return commit_ghost_chain(
+        graph=req.graph.model_dump(exclude_unset=True),
+        anchor=req.anchor.model_dump(exclude_unset=True),
+        chain=[s.model_dump() for s in req.chain],
+        task_card=req.task_card.model_dump(exclude_unset=True) if req.task_card else None,
+        budget=req.budget.model_dump(exclude_unset=True) if req.budget else None,
+        expected_out_shape=req.expected_out_shape,
+    )
 
 
 @app.post("/api/projects/{project_id}/export-bundle")

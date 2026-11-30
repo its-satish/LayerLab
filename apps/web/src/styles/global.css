@@ -473,6 +473,100 @@ button {
   opacity: 0.45;
 }
 
+.dag-node-actions {
+  position: absolute;
+  top: -26px;
+  right: 4px;
+  display: none;
+  align-items: center;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 2px 4px;
+  box-shadow: var(--shadow-elevated);
+  z-index: 14;
+}
+
+.dag-node:hover .dag-node-actions,
+.dag-node.selected .dag-node-actions {
+  display: inline-flex;
+}
+
+.dag-ghost-node {
+  position: absolute;
+  width: 214px;
+  background: rgba(124, 92, 255, 0.08);
+  border: 1.5px dashed rgba(124, 92, 255, 0.48);
+  border-radius: var(--radius-md);
+  color: var(--text-mid);
+  padding: 7px 10px;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: transform var(--dur-hover) ease-out, border-color var(--dur-hover) ease-out, background var(--dur-hover) ease-out;
+  animation: nodeSpawn 140ms var(--ease-spring);
+}
+
+.dag-ghost-node:hover,
+.dag-ghost-node.active {
+  background: rgba(124, 92, 255, 0.16);
+  border-color: rgba(124, 92, 255, 0.88);
+  color: var(--text-hi);
+  transform: translateY(-1px);
+}
+
+.dag-marquee {
+  position: absolute;
+  border: 1.5px dashed var(--primary);
+  background: rgba(124, 92, 255, 0.10);
+  pointer-events: none;
+  z-index: 18;
+}
+
+.dag-ctx-menu {
+  position: absolute;
+  min-width: 196px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-elevated);
+  padding: 4px;
+  display: grid;
+  gap: 2px;
+  z-index: 60;
+}
+
+.dag-ctx-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text-hi);
+  font-size: 12px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dag-ctx-item:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.dag-ctx-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}
+
 /* Modal / Command Palette */
 .modal-backdrop {
   position: fixed;

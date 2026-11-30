@@ -13,6 +13,9 @@
     "./catalog": {
       "import": "./catalog/v1/layers.json"
     },
+    "./scoring-profiles": {
+      "import": "./catalog/v1/scoring_profiles.json"
+    },
     "./schema": {
       "import": "./schemas/layerlab.v1.schema.json"
     }

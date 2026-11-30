@@ -258,3 +258,78 @@ export const InverseSolveResultSchema = z.object({
   message: z.string(),
 });
 export type InverseSolveResult = z.infer<typeof InverseSolveResultSchema>;
+
+export interface SuggestionBudget {
+  max_params?: number | null;
+  max_flops?: number | null;
+  max_vram_mb?: number | null;
+}
+
+export interface SuggestionAnchor {
+  kind: "node" | "port" | "edge";
+  node_id?: string | null;
+  port_id?: string | null;
+  edge_id?: string | null;
+}
+
+export interface GhostWarning {
+  pattern: string;
+  severity: "low" | "medium" | "high" | "critical";
+  message: string;
+}
+
+export interface GhostStepSpec {
+  catalog_id: string;
+  name: string;
+  category: LayerCategory;
+  arch_params: Record<string, unknown>;
+  resulting_shape: string;
+  resulting_spec: TensorSpec;
+  param_delta: number;
+  flops_delta: number;
+}
+
+export interface GhostNode {
+  ghost_id: string;
+  catalog_id: string;
+  name: string;
+  category: LayerCategory;
+  depth: number;
+  arch_params: Record<string, unknown>;
+  resulting_shape: string;
+  resulting_spec: TensorSpec;
+  param_delta: number;
+  flops_delta: number;
+  cumulative_param_delta: number;
+  cumulative_flops_delta: number;
+  score: number;
+  warnings: GhostWarning[];
+  hints: string[];
+  over_budget: boolean;
+  budget_reasons: string[];
+  chain: GhostStepSpec[];
+  children: GhostNode[];
+}
+
+export interface GhostSuggestResponse {
+  anchor: SuggestionAnchor;
+  profile_id: string;
+  elapsed_ms: number;
+  base_params: number;
+  base_flops: number;
+  tree: GhostNode[];
+  excluded_count: number;
+  deduped_count: number;
+}
+
+export interface GhostCommitResponse {
+  committed: boolean;
+  graph: GraphDocument;
+  added_node_ids: string[];
+  removed_edge_ids: string[];
+  added_edge_ids: string[];
+  patch_summary: string[];
+  eval: GraphEvalResult | null;
+  error?: string | null;
+  fix_options: string[];
+}

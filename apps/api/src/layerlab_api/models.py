@@ -213,3 +213,41 @@ class TestBenchCorrectionRequest(BaseModel):
     corrected_label: str
     confidence: float = 0.0
     notes: str = ""
+
+
+class SuggestionBudgetModel(BaseModel):
+    max_params: int | None = Field(default=None, ge=1)
+    max_flops: int | None = Field(default=None, ge=1)
+    max_vram_mb: float | None = Field(default=None, gt=0.0)
+
+
+class SuggestionAnchorModel(BaseModel):
+    kind: Literal["node", "port", "edge"] = "node"
+    node_id: str | None = None
+    port_id: str | None = None
+    edge_id: str | None = None
+
+
+class GhostSuggestRequest(BaseModel):
+    graph: GraphDocumentModel
+    anchor: SuggestionAnchorModel
+    task_card: TaskCardModel | None = None
+    budget: SuggestionBudgetModel | None = None
+    max_depth: int = Field(default=3, ge=1, le=3)
+    beam_width: int = Field(default=3, ge=1, le=5)
+    scoring_profile_override: dict[str, Any] | None = None
+    recent_layer_ids: list[str] = Field(default_factory=list)
+
+
+class GhostStepInputModel(BaseModel):
+    catalog_id: str
+    arch_params: dict[str, Any] = Field(default_factory=dict)
+
+
+class GhostCommitRequest(BaseModel):
+    graph: GraphDocumentModel
+    anchor: SuggestionAnchorModel
+    chain: list[GhostStepInputModel] = Field(min_length=1, max_length=5)
+    task_card: TaskCardModel | None = None
+    budget: SuggestionBudgetModel | None = None
+    expected_out_shape: str | None = None

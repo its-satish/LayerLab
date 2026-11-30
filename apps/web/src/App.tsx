@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DatasetDraft, GraphDocument, GraphEvalResult, LayerDescriptor } from "@layerlab/protocol";
+import type {
+  DatasetDraft,
+  GhostNode,
+  GhostSuggestResponse,
+  GraphDocument,
+  GraphEvalResult,
+  LayerDescriptor,
+  SuggestionAnchor,
+  SuggestionBudget,
+} from "@layerlab/protocol";
 import { CatalogIndex } from "@layerlab/shape-engine";
 import {
   api,
@@ -17,7 +26,17 @@ import {
   type ValidationLadderReport,
 } from "./lib/api";
 import { ShapeWorkerClient } from "./lib/shapeWorkerClient";
-import { computeAutoLayout, createEdgeId, createNodeFromDescriptor, PatchHistory } from "./lib/graphStore";
+import {
+  computeAutoLayout,
+  copySelectedSubgraph,
+  createEdgeId,
+  createFrameFromSelection,
+  createNodeFromDescriptor,
+  pasteSubgraph,
+  PatchHistory,
+  toggleFrameFold,
+  type SubgraphClipboard,
+} from "./lib/graphStore";
 import { DagCanvas2D } from "./components/DagCanvas2D";
 import { ThreeArchViewport } from "./components/ThreeArchViewport";
 import { LeftSidebar, type RailTab } from "./components/LeftSidebar";
@@ -103,6 +122,17 @@ export const App: React.FC = () => {
   const [baselinesOpen, setBaselinesOpen] = useState(false);
   const [baselinesLoading, setBaselinesLoading] = useState(false);
   const [baselines, setBaselines] = useState<BaselineCandidate[]>([]);
+
+  // Phase 4: Suggestion Engine, Ghost Tree, Budget, Clipboard, Banner
+  const [budget, setBudget] = useState<SuggestionBudget | null>(null);
+  const [ghostResponse, setGhostResponse] = useState<GhostSuggestResponse | null>(null);
+  const [ghostLoading, setGhostLoading] = useState(false);
+  const [clipboard, setClipboard] = useState<SubgraphClipboard | null>(null);
+  const [interactionBanner, setInteractionBanner] = useState<{
+    kind: "error" | "info";
+    message: string;
+    fixes?: string[];
+  } | null>(null);
 
   const historyRef = useRef(new PatchHistory());
   const workerRef = useRef<ShapeWorkerClient | null>(null);
@@ -548,6 +578,208 @@ export const App: React.FC = () => {
     [activeProject, refreshProjectRuns]
   );
 
+  // Phase 4: Suggestion Engine & Ghost Tree handlers
+  const handleRequestGhosts = useCallback(
+    async (anchor: SuggestionAnchor) => {
+      setGhostLoading(true);
+      setInteractionBanner(null);
+      try {
+        const recentIds = graph.nodes.slice(-5).map((n) => n.catalog_id);
+        const res = await api.suggestGhosts({
+          graph,
+          anchor,
+          task_card: activeProject?.task_card ?? null,
+          budget,
+          max_depth: 3,
+          beam_width: 3,
+          recent_layer_ids: recentIds,
+        });
+        setGhostResponse(res);
+        if (res.tree.length === 0) {
+          setInteractionBanner({
+            kind: "info",
+            message: "No valid shape-compatible Ghost suggestions found for this anchor.",
+          });
+        }
+      } catch (err) {
+        setInteractionBanner({
+          kind: "error",
+          message: err instanceof Error ? err.message : "Failed to compute suggestions",
+        });
+      } finally {
+        setGhostLoading(false);
+      }
+    },
+    [graph, activeProject?.task_card, budget]
+  );
+
+  const handleCommitGhost = useCallback(
+    async (ghost: GhostNode): Promise<{ ok: boolean; error?: string; fixes?: string[] }> => {
+      if (!ghostResponse) return { ok: false, error: "No active ghost tree" };
+      const res = await api.commitGhost({
+        graph,
+        anchor: ghostResponse.anchor,
+        chain: ghost.chain.map((s) => ({ catalog_id: s.catalog_id, arch_params: s.arch_params })),
+        task_card: activeProject?.task_card ?? null,
+        budget,
+        expected_out_shape: ghost.resulting_shape,
+      });
+      if (!res.committed) {
+        setInteractionBanner({
+          kind: "error",
+          message: res.error ?? "Ghost chain commit failed validation",
+          fixes: res.fix_options,
+        });
+        return { ok: false, error: res.error ?? "Commit failed", fixes: res.fix_options };
+      }
+      commitGraphChange(
+        `Commit Ghost: ${ghost.chain.map((s) => s.name).join(" → ")}`,
+        res.graph,
+        true,
+        res.added_node_ids
+      );
+      setGhostResponse(null);
+      setInteractionBanner(null);
+      if (res.added_node_ids.length > 0) {
+        setSelectedIds([res.added_node_ids[res.added_node_ids.length - 1]]);
+      }
+      return { ok: true };
+    },
+    [ghostResponse, graph, activeProject?.task_card, budget, commitGraphChange]
+  );
+
+  const handleDropCatalogLayer = useCallback(
+    async (catalogId: string, pos: { x: number; y: number }, targetEdgeId: string | null) => {
+      const desc = catalogIndex.get(catalogId);
+      if (!desc) return;
+      setInteractionBanner(null);
+
+      if (targetEdgeId) {
+        const res = await api.commitGhost({
+          graph,
+          anchor: { kind: "edge", edge_id: targetEdgeId },
+          chain: [{ catalog_id: catalogId, arch_params: {} }],
+          task_card: activeProject?.task_card ?? null,
+          budget,
+        });
+        if (!res.committed) {
+          setInteractionBanner({
+            kind: "error",
+            message: res.error ?? `Cannot insert ${desc.name} into edge`,
+            fixes: res.fix_options,
+          });
+          return;
+        }
+        commitGraphChange(`Insert ${desc.name} into edge`, res.graph, true, res.added_node_ids);
+        if (res.added_node_ids[0]) setSelectedIds([res.added_node_ids[0]]);
+        return;
+      }
+
+      const existing = new Set(graph.nodes.map((n) => n.id));
+      const newNode = createNodeFromDescriptor(desc, pos.x, pos.y, existing);
+      const nextGraph: GraphDocument = { ...graph, nodes: [...graph.nodes, newNode] };
+      commitGraphChange(`Drop ${desc.name}`, nextGraph, true, [newNode.id]);
+      setSelectedIds([newNode.id]);
+    },
+    [catalogIndex, graph, activeProject?.task_card, budget, commitGraphChange]
+  );
+
+  const handleInsertExistingNodeOnEdge = useCallback(
+    async (nodeId: string, edgeId: string) => {
+      const node = graph.nodes.find((n) => n.id === nodeId);
+      const edge = graph.edges.find((e) => e.id === edgeId);
+      if (!node || !edge) return;
+      const desc = catalogIndex.get(node.catalog_id);
+      if (!desc || desc.ports.inputs.length === 0 || desc.ports.outputs.length === 0) {
+        setInteractionBanner({
+          kind: "error",
+          message: `${desc?.name ?? node.catalog_id} cannot be inserted mid-edge (requires input & output ports)`,
+        });
+        return;
+      }
+      const nextEdges = graph.edges.filter((e) => e.id !== edgeId);
+      nextEdges.push(
+        {
+          id: createEdgeId(nextEdges),
+          from_node: edge.from_node,
+          from_port: edge.from_port,
+          to_node: node.id,
+          to_port: desc.ports.inputs[0].id,
+        },
+        {
+          id: createEdgeId(nextEdges),
+          from_node: node.id,
+          from_port: desc.ports.outputs[0].id,
+          to_node: edge.to_node,
+          to_port: edge.to_port,
+        }
+      );
+      const candidateGraph: GraphDocument = { ...graph, edges: nextEdges };
+      const check = await api.validateL1({
+        graph: candidateGraph,
+        task_card: activeProject?.task_card ?? null,
+      });
+      const evalObj = check.eval as GraphEvalResult;
+      const nRes = evalObj.nodes[node.id];
+      const dRes = evalObj.nodes[edge.to_node];
+      if (nRes?.status === "error" || dRes?.status === "error") {
+        const errMsg = nRes?.issues[0]?.message ?? dRes?.issues[0]?.message ?? "Incompatible mid-edge insertion";
+        setInteractionBanner({ kind: "error", message: `Insert rejected: ${errMsg}` });
+        return;
+      }
+      commitGraphChange(`Insert ${desc.name} into edge`, candidateGraph, true, [node.id, edge.to_node]);
+      setInteractionBanner(null);
+    },
+    [graph, catalogIndex, activeProject?.task_card, commitGraphChange]
+  );
+
+  const handleDeleteEdge = useCallback(
+    (edgeId: string) => {
+      const nextGraph: GraphDocument = { ...graph, edges: graph.edges.filter((e) => e.id !== edgeId) };
+      commitGraphChange("Disconnect edge", nextGraph, true);
+    },
+    [graph, commitGraphChange]
+  );
+
+  const handleCreateFrame = useCallback(
+    (nodeIds: string[]) => {
+      const res = createFrameFromSelection(graph, nodeIds);
+      if (!res) return;
+      commitGraphChange("Group into frame", res.doc, false);
+    },
+    [graph, commitGraphChange]
+  );
+
+  const handleToggleFrameFold = useCallback(
+    (frameId: string) => {
+      commitGraphChange("Toggle frame fold", toggleFrameFold(graph, frameId), false);
+    },
+    [graph, commitGraphChange]
+  );
+
+  const handleToggleFreeze = useCallback(
+    (nodeId: string) => {
+      const nextGraph: GraphDocument = {
+        ...graph,
+        nodes: graph.nodes.map((n) => (n.id === nodeId ? { ...n, frozen: !n.frozen } : n)),
+      };
+      commitGraphChange("Toggle freeze weights", nextGraph, false);
+    },
+    [graph, commitGraphChange]
+  );
+
+  const handleCopySelected = useCallback(() => {
+    const copied = copySelectedSubgraph(graph, selectedIds);
+    if (copied) setClipboard(copied);
+  }, [graph, selectedIds]);
+
+  const handlePaste = useCallback(() => {
+    if (!clipboard) return;
+    const { doc, pastedIds } = pasteSubgraph(graph, clipboard);
+    commitGraphChange("Paste subgraph", doc, true, pastedIds);
+    setSelectedIds(pastedIds);
+  }, [graph, clipboard, commitGraphChange]);
+
   const handleRailClick = (tab: RailTab) => {
     if (railTab === tab && leftOpen) {
       setLeftOpen(false);
@@ -579,6 +811,14 @@ export const App: React.FC = () => {
         },
       },
       { id: "layout", label: "Auto-layout Graph", run: () => commitGraphChange("Auto-layout", computeAutoLayout(graph), false) },
+      {
+        id: "ghosts",
+        label: "Suggest Next Layers (Depth-3 Ghost Tree)",
+        run: () => {
+          const nid = selectedIds[0] ?? graph.nodes[0]?.id;
+          if (nid) void handleRequestGhosts({ kind: "node", node_id: nid });
+        },
+      },
       { id: "l1", label: "Validate L1 (Server Authoritative)", run: handleRunL1Server },
       { id: "ladder", label: "Run Validation Ladder (L1–L5)", run: () => handleRunLadderServer("L5") },
       { id: "l6", label: "Run Smoke Train Validation (L1–L6)", run: () => handleRunLadderServer("L6") },
@@ -922,6 +1162,23 @@ export const App: React.FC = () => {
                     setRightTab("inspector");
                     setRightOpen(true);
                   }}
+                  ghostResponse={ghostResponse}
+                  ghostLoading={ghostLoading}
+                  onRequestGhosts={(anchor) => void handleRequestGhosts(anchor)}
+                  onClearGhosts={() => setGhostResponse(null)}
+                  onCommitGhost={handleCommitGhost}
+                  onDropCatalogLayer={(cid, pos, edgeId) => void handleDropCatalogLayer(cid, pos, edgeId)}
+                  onInsertExistingNodeOnEdge={(nid, eid) => void handleInsertExistingNodeOnEdge(nid, eid)}
+                  onDeleteEdge={handleDeleteEdge}
+                  onCreateFrame={handleCreateFrame}
+                  onToggleFrameFold={handleToggleFrameFold}
+                  onCopySelected={handleCopySelected}
+                  onPaste={handlePaste}
+                  canPaste={Boolean(clipboard)}
+                  onToggleFreeze={handleToggleFreeze}
+                  onValidateL1={() => void handleRunL1Server()}
+                  interactionBanner={interactionBanner}
+                  onDismissBanner={() => setInteractionBanner(null)}
                 />
               </div>
             )}
@@ -973,6 +1230,8 @@ export const App: React.FC = () => {
             nodeEval={selectedEval}
             catalogIndex={catalogIndex}
             taskCard={activeProject?.task_card ?? null}
+            budget={budget}
+            onChangeBudget={setBudget}
             emittedCode={emittedCode}
             codeLoading={codeLoading}
             diffText={diffText}
@@ -981,6 +1240,7 @@ export const App: React.FC = () => {
             onUpdateParam={handleUpdateParam}
             onUpdateNotes={handleUpdateNotes}
             onAppendNextLayer={handleAppendNextLayer}
+            onSuggestGhosts={(anchorNodeId) => void handleRequestGhosts({ kind: "node", node_id: anchorNodeId })}
           />
         )}
       </div>

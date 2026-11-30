@@ -1,9 +1,13 @@
 import type {
   DatasetDraft,
+  GhostCommitResponse,
+  GhostSuggestResponse,
   GraphDocument,
   InverseSolveResult,
   LayerDescriptor,
   ProjectFile,
+  SuggestionAnchor,
+  SuggestionBudget,
   TaskCard,
 } from "@layerlab/protocol";
 
@@ -450,4 +454,24 @@ export const api = {
     runId: string,
     body: { filename: string; predicted_label: string; corrected_label: string; confidence: number; notes?: string }
   ) => req(`/api/testbench/${runId}/corrections`, { method: "POST", body: JSON.stringify(body) }),
+
+  // Phase 4: Suggestion Engine & Ghost Tree Commit Protocol (M05)
+  getSuggestionProfiles: () => req<{ catalog_version: string; profiles: Record<string, unknown> }>("/api/suggestions/profiles"),
+  suggestGhosts: (body: {
+    graph: GraphDocument;
+    anchor: SuggestionAnchor;
+    task_card: TaskCard | null;
+    budget?: SuggestionBudget | null;
+    max_depth?: number;
+    beam_width?: number;
+    recent_layer_ids?: string[];
+  }) => req<GhostSuggestResponse>("/api/suggestions/ghosts", { method: "POST", body: JSON.stringify(body) }),
+  commitGhost: (body: {
+    graph: GraphDocument;
+    anchor: SuggestionAnchor;
+    chain: Array<{ catalog_id: string; arch_params?: Record<string, unknown> }>;
+    task_card: TaskCard | null;
+    budget?: SuggestionBudget | null;
+    expected_out_shape?: string | null;
+  }) => req<GhostCommitResponse>("/api/suggestions/commit", { method: "POST", body: JSON.stringify(body) }),
 };

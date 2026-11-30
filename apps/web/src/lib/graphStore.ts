@@ -138,3 +138,97 @@ export function createEdgeId(edges: GraphEdge[]): string {
   while (existing.has(`e_${idx}`)) idx++;
   return `e_${idx}`;
 }
+
+export interface SubgraphClipboard {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export function copySelectedSubgraph(doc: GraphDocument, selectedIds: string[]): SubgraphClipboard | null {
+  if (selectedIds.length === 0) return null;
+  const selSet = new Set(selectedIds);
+  const nodes = doc.nodes.filter((n) => selSet.has(n.id)).map((n) => structuredClone(n));
+  if (nodes.length === 0) return null;
+  const edges = doc.edges
+    .filter((e) => selSet.has(e.from_node) && selSet.has(e.to_node))
+    .map((e) => structuredClone(e));
+  return { nodes, edges };
+}
+
+export function pasteSubgraph(
+  doc: GraphDocument,
+  clipboard: SubgraphClipboard,
+  offset = { x: 48, y: 48 }
+): { doc: GraphDocument; pastedIds: string[] } {
+  const existingNodes = new Set(doc.nodes.map((n) => n.id));
+  const idMap = new Map<string, string>();
+  const newNodes: GraphNode[] = [];
+
+  for (const orig of clipboard.nodes) {
+    let idx = 1;
+    const base = orig.catalog_id || "node";
+    while (existingNodes.has(`${base}_${idx}`)) idx++;
+    const nextId = `${base}_${idx}`;
+    existingNodes.add(nextId);
+    idMap.set(orig.id, nextId);
+    newNodes.push({
+      ...structuredClone(orig),
+      id: nextId,
+      position: {
+        x: Math.round((orig.position.x + offset.x) / 12) * 12,
+        y: Math.round((orig.position.y + offset.y) / 12) * 12,
+      },
+    });
+  }
+
+  const nextEdges = [...doc.edges];
+  for (const origEdge of clipboard.edges) {
+    const fn = idMap.get(origEdge.from_node);
+    const tn = idMap.get(origEdge.to_node);
+    if (fn && tn) {
+      nextEdges.push({
+        id: createEdgeId(nextEdges),
+        from_node: fn,
+        from_port: origEdge.from_port,
+        to_node: tn,
+        to_port: origEdge.to_port,
+      });
+    }
+  }
+
+  return {
+    doc: { ...doc, nodes: [...doc.nodes, ...newNodes], edges: nextEdges },
+    pastedIds: newNodes.map((n) => n.id),
+  };
+}
+
+export function createFrameFromSelection(
+  doc: GraphDocument,
+  selectedIds: string[],
+  title?: string
+): { doc: GraphDocument; frameId: string } | null {
+  const uniqueIds = Array.from(new Set(selectedIds)).filter((id) => doc.nodes.some((n) => n.id === id));
+  if (uniqueIds.length === 0) return null;
+  const existingFrames = new Set(doc.frames.map((f) => f.id));
+  let idx = doc.frames.length + 1;
+  while (existingFrames.has(`frame_${idx}`)) idx++;
+  const frameId = `frame_${idx}`;
+  const frame = {
+    id: frameId,
+    title: title?.trim() || `Block ${idx}`,
+    node_ids: uniqueIds,
+    collapsed: false,
+    color: "#7C5CFF",
+  };
+  return {
+    doc: { ...doc, frames: [...doc.frames, frame] },
+    frameId,
+  };
+}
+
+export function toggleFrameFold(doc: GraphDocument, frameId: string): GraphDocument {
+  return {
+    ...doc,
+    frames: doc.frames.map((f) => (f.id === frameId ? { ...f, collapsed: !f.collapsed } : f)),
+  };
+}

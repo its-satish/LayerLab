@@ -1,0 +1,199 @@
+{
+  "schema_version": "1.0.0",
+  "profiles": {
+    "default": {
+      "id": "default",
+      "description": "Balanced architecture search weights across all domains.",
+      "weights": {
+        "w_task": 2.2,
+        "w_prior": 1.8,
+        "w_budget": 2.5,
+        "w_pretrained": 0.6,
+        "w_history": 0.8,
+        "w_anti": 3.0
+      },
+      "category_affinities": {
+        "conv": 1.0,
+        "norm": 0.9,
+        "activation": 0.9,
+        "linear": 0.85,
+        "attention": 0.75,
+        "recurrent": 0.65,
+        "merge": 0.6,
+        "reshape": 0.7,
+        "regularization": 0.75,
+        "output": 0.45
+      },
+      "preferred_transitions": {
+        "input": ["conv2d", "patch_embed", "embedding", "linear", "batch_norm1d", "layer_norm"],
+        "conv": ["batch_norm2d", "group_norm", "relu", "gelu", "silu", "max_pool2d", "conv2d", "depthwise_conv2d", "global_avg_pool2d"],
+        "norm": ["relu", "gelu", "silu", "dropout", "conv2d", "linear", "self_attention"],
+        "activation": ["conv2d", "depthwise_conv2d", "max_pool2d", "global_avg_pool2d", "dropout", "linear", "batch_norm2d", "layer_norm", "head_image_classification", "head_text_classification", "head_tabular_classification", "head_tabular_regression"],
+        "attention": ["layer_norm", "rms_norm", "dropout", "linear"],
+        "recurrent": ["layer_norm", "dropout", "linear", "head_text_classification"],
+        "linear": ["batch_norm1d", "layer_norm", "gelu", "silu", "relu", "dropout", "linear", "head_image_classification", "head_text_classification", "head_tabular_classification", "head_tabular_regression"],
+        "reshape": ["linear", "dropout", "layer_norm", "batch_norm1d", "head_image_classification", "head_text_classification", "head_tabular_classification", "head_tabular_regression"],
+        "regularization": ["conv2d", "linear", "head_image_classification", "head_text_classification", "head_tabular_classification", "head_tabular_regression"],
+        "merge": ["relu", "gelu", "batch_norm2d", "layer_norm", "conv2d", "linear", "global_avg_pool2d"]
+      },
+      "anti_pattern_penalties": {
+        "consecutive_identical_activation": 4.5,
+        "conv_without_norm_or_activation": 1.4,
+        "excessive_dropout": 3.5,
+        "multiple_softmax": 4.0,
+        "attention_without_mask": 0.9,
+        "over_budget": 12.0
+      }
+    },
+    "image_classification": {
+      "id": "image_classification",
+      "description": "Prioritizes spatial feature extractors, BatchNorm/GroupNorm, smooth activations, pooling, and classifier heads.",
+      "weights": {
+        "w_task": 2.8,
+        "w_prior": 2.2,
+        "w_budget": 2.6,
+        "w_pretrained": 0.8,
+        "w_history": 0.9,
+        "w_anti": 3.2
+      },
+      "category_affinities": {
+        "conv": 1.35,
+        "norm": 1.15,
+        "activation": 1.0,
+        "reshape": 0.95,
+        "linear": 0.85,
+        "regularization": 0.8,
+        "merge": 0.85,
+        "attention": 0.65,
+        "output": 0.65
+      },
+      "preferred_transitions": {
+        "input": ["conv2d", "depthwise_conv2d", "patch_embed"],
+        "conv": ["batch_norm2d", "group_norm", "relu", "gelu", "silu", "max_pool2d", "global_avg_pool2d"],
+        "norm": ["relu", "gelu", "silu", "conv2d", "depthwise_conv2d"],
+        "activation": ["max_pool2d", "conv2d", "depthwise_conv2d", "global_avg_pool2d", "flatten", "dropout2d", "batch_norm2d"],
+        "reshape": ["linear", "dropout", "head_image_classification"],
+        "linear": ["relu", "gelu", "dropout", "head_image_classification"],
+        "regularization": ["conv2d", "linear", "head_image_classification"]
+      },
+      "anti_pattern_penalties": {
+        "consecutive_identical_activation": 5.0,
+        "conv_without_norm_or_activation": 1.8,
+        "excessive_dropout": 3.8,
+        "multiple_softmax": 4.2,
+        "attention_without_mask": 0.5,
+        "over_budget": 14.0
+      }
+    },
+    "text_classification": {
+      "id": "text_classification",
+      "description": "Prioritizes embeddings, positional encodings, attention/recurrent blocks, LayerNorm, pooling, and sequence heads.",
+      "weights": {
+        "w_task": 2.9,
+        "w_prior": 2.3,
+        "w_budget": 2.4,
+        "w_pretrained": 0.9,
+        "w_history": 0.8,
+        "w_anti": 3.2
+      },
+      "category_affinities": {
+        "linear": 1.05,
+        "attention": 1.35,
+        "recurrent": 1.25,
+        "norm": 1.15,
+        "activation": 0.9,
+        "reshape": 1.0,
+        "regularization": 0.85,
+        "output": 0.65
+      },
+      "preferred_transitions": {
+        "input": ["embedding"],
+        "reshape": ["pos_encoding_sinusoidal", "self_attention", "lstm", "gru", "layer_norm", "dropout", "head_text_classification"],
+        "attention": ["layer_norm", "rms_norm", "dropout", "linear"],
+        "recurrent": ["layer_norm", "dropout", "head_text_classification"],
+        "norm": ["self_attention", "flash_attention", "linear", "gelu", "silu"],
+        "activation": ["linear", "dropout", "layer_norm"],
+        "linear": ["gelu", "silu", "layer_norm", "dropout", "head_text_classification"],
+        "regularization": ["linear", "self_attention", "head_text_classification"]
+      },
+      "anti_pattern_penalties": {
+        "consecutive_identical_activation": 4.8,
+        "conv_without_norm_or_activation": 1.2,
+        "excessive_dropout": 3.6,
+        "multiple_softmax": 4.2,
+        "attention_without_mask": 1.6,
+        "over_budget": 13.0
+      }
+    },
+    "tabular_classification": {
+      "id": "tabular_classification",
+      "description": "Prioritizes dense MLP blocks, BatchNorm1d/LayerNorm, SiLU/ELU/GELU, and tabular classification heads.",
+      "weights": {
+        "w_task": 2.7,
+        "w_prior": 2.4,
+        "w_budget": 2.5,
+        "w_pretrained": 0.4,
+        "w_history": 0.9,
+        "w_anti": 3.0
+      },
+      "category_affinities": {
+        "linear": 1.4,
+        "norm": 1.15,
+        "activation": 1.1,
+        "regularization": 1.0,
+        "merge": 0.75,
+        "output": 0.7
+      },
+      "preferred_transitions": {
+        "input": ["linear", "batch_norm1d", "layer_norm"],
+        "linear": ["batch_norm1d", "layer_norm", "silu", "relu", "gelu", "elu", "dropout", "head_tabular_classification"],
+        "norm": ["silu", "relu", "gelu", "elu", "dropout", "linear"],
+        "activation": ["dropout", "linear", "batch_norm1d", "head_tabular_classification"],
+        "regularization": ["linear", "head_tabular_classification"]
+      },
+      "anti_pattern_penalties": {
+        "consecutive_identical_activation": 4.6,
+        "conv_without_norm_or_activation": 1.0,
+        "excessive_dropout": 3.6,
+        "multiple_softmax": 4.0,
+        "attention_without_mask": 0.4,
+        "over_budget": 12.5
+      }
+    },
+    "tabular_regression": {
+      "id": "tabular_regression",
+      "description": "Prioritizes dense regression towers, smooth activations (SiLU/ELU/GELU), norm, and scalar regression heads.",
+      "weights": {
+        "w_task": 2.7,
+        "w_prior": 2.4,
+        "w_budget": 2.5,
+        "w_pretrained": 0.4,
+        "w_history": 0.9,
+        "w_anti": 3.0
+      },
+      "category_affinities": {
+        "linear": 1.4,
+        "norm": 1.1,
+        "activation": 1.1,
+        "regularization": 0.9,
+        "merge": 0.75,
+        "output": 0.7
+      },
+      "preferred_transitions": {
+        "input": ["linear", "batch_norm1d", "layer_norm"],
+        "linear": ["batch_norm1d", "layer_norm", "elu", "silu", "gelu", "dropout", "head_tabular_regression"],
+        "norm": ["elu", "silu", "gelu", "linear"],
+        "activation": ["dropout", "linear", "batch_norm1d", "head_tabular_regression"],
+        "regularization": ["linear", "head_tabular_regression"]
+      },
+      "anti_pattern_penalties": {
+        "consecutive_identical_activation": 4.6,
+        "conv_without_norm_or_activation": 1.0,
+        "excessive_dropout": 3.6,
+        "multiple_softmax": 4.0,
+        "attention_without_mask": 0.4,
+        "over_budget": 12.5
+      }
+    }
+  }
+}

@@ -196,6 +196,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             return (
               <div
                 key={layer.id}
+                draggable={compat.compatible}
+                onDragStart={(e) => {
+                  if (!compat.compatible) {
+                    e.preventDefault();
+                    return;
+                  }
+                  e.dataTransfer.setData("application/layerlab-layer", layer.id);
+                  e.dataTransfer.setData("text/plain", layer.id);
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
                 style={{
                   border: "1px solid var(--border)",
                   borderLeft: `3px solid ${compat.compatible ? accent : "var(--border)"}`,
@@ -203,7 +213,9 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   padding: "8px 9px",
                   background: compat.compatible ? "var(--elevated)" : "var(--bg)",
                   opacity: compat.compatible ? 1 : 0.52,
+                  cursor: compat.compatible ? "grab" : "not-allowed",
                 }}
+                title={compat.compatible ? "Drag onto canvas or an edge to insert" : `${compat.code}: ${compat.reason}`}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
                   <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
