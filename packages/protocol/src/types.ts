@@ -28,13 +28,16 @@ export const TaskKindSchema = z.enum([
   "text_classification",
   "tabular_regression",
   "tabular_classification",
+  "time_series_classification",
+  "time_series_regression",
   "object_detection",
   "semantic_segmentation",
   "audio_classification",
+  "multimodal_classification",
 ]);
 export type TaskKind = z.infer<typeof TaskKindSchema>;
 
-export const ModalitySchema = z.enum(["image", "text", "tabular", "audio"]);
+export const ModalitySchema = z.enum(["image", "text", "tabular", "audio", "multimodal"]);
 export type Modality = z.infer<typeof ModalitySchema>;
 
 // Symbolic Dimension AST — identical structural representation in TS and Python
@@ -176,7 +179,7 @@ export const DatasetDraftSchema = z.object({
   input_shape: z.array(z.union([z.number().int(), z.string()])),
   num_classes: z.number().int().min(1).default(10),
   class_names: z.array(z.string()).default([]),
-  split_strategy: z.enum(["stratified", "grouped", "temporal", "random"]).default("stratified"),
+  split_strategy: z.enum(["stratified", "grouped", "temporal", "random", "preserve_source"]).default("stratified"),
   split_ratios: z.tuple([z.number(), z.number(), z.number()]).default([0.7, 0.15, 0.15]),
   is_provisional: z.boolean().default(true),
 });

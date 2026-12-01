@@ -244,6 +244,168 @@ def _mk_edge(eid: str, fn: str, fp: str, tn: str, tp: str) -> dict[str, Any]:
     return {"id": eid, "from_node": fn, "from_port": fp, "to_node": tn, "to_port": tp}
 
 
+_STAGE_PALETTE = ["#38BDF8", "#A78BFA", "#2DD4BF", "#F472B6", "#60A5FA", "#F59E0B"]
+
+
+def _infer_node_stage_key(node: dict[str, Any]) -> str | None:
+    """Infer a coarse architectural stage label from module provenance or layer role."""
+    cid = str(node.get("catalog_id") or "")
+    if cid.startswith("input_"):
+        return "Stem / Input"
+    if cid.startswith("head_"):
+        return "Classifier / Head"
+
+    prov = node.get("provenance") or {}
+    mod_path = str(prov.get("module_path") or node.get("label") or "").strip()
+    if mod_path:
+        # Match patterns like stages.0, downsample_layers.1, layer2, encoder.layer.3, blocks.4, features.0
+        m = re.search(
+            r"(?:^|\.)((?:downsample_layers|stages|stage|layers|layer|features|encoder\.layer|decoder\.layer|blocks|block|h)\.\d+|layer\d+)(?:\.|$)",
+            mod_path,
+            re.IGNORECASE,
+        )
+        if m:
+            raw = m.group(1)
+            parts = raw.replace("layer", "layer.").replace("..", ".").split(".")
+            if len(parts) >= 2 and parts[-1].isdigit():
+                prefix = parts[0].replace("downsample_layers", "stage").replace("stages", "stage").replace("blocks", "block")
+                return f"{prefix.title()} {parts[-1]}"
+            return raw.replace(".", " ").title()
+        # Fallback: first token like stem / backbone / classifier / head / neck
+        head_tok = mod_path.split(".")[0].lower()
+        if any(k in head_tok for k in ("stem", "patch", "embed")):
+            return "Stem / Input"
+        if any(k in head_tok for k in ("head", "fc", "classifier")):
+            return "Classifier / Head"
+    return None
+
+
+def structure_and_layout_graph(
+    graph: dict[str, Any],
+    *,
+    max_cols: int = 6,
+    collapse_large: bool = True,
+) -> dict[str, Any]:
+    """Organize flat or wide graphs into stage-aware wrapped rows and collapsible frames."""
+    nodes = [dict(n) for n in graph.get("nodes", [])]
+    edges = [dict(e) for e in graph.get("edges", [])]
+    if len(nodes) == 0:
+        return {"nodes": nodes, "edges": edges, "frames": list(graph.get("frames", []))}
+
+    # Topologically order while preserving original appearance order as tie-breaker
+    order_idx = {n["id"]: i for i, n in enumerate(nodes)}
+    node_map = {n["id"]: n for n in nodes}
+    indeg = {n["id"]: 0 for n in nodes}
+    adj: dict[str, list[str]] = {n["id"]: [] for n in nodes}
+    for e in edges:
+        fn, tn = e.get("from_node"), e.get("to_node")
+        if fn in adj and tn in indeg:
+            adj[fn].append(tn)
+            indeg[tn] += 1
+
+    ready = sorted([nid for nid, deg in indeg.items() if deg == 0], key=lambda nid: order_idx[nid])
+    topo: list[dict[str, Any]] = []
+    while ready:
+        cur = ready.pop(0)
+        topo.append(node_map[cur])
+        for nxt in adj[cur]:
+            indeg[nxt] -= 1
+            if indeg[nxt] == 0:
+                ready.append(nxt)
+                ready.sort(key=lambda nid: order_idx[nid])
+    if len(topo) < len(nodes):
+        seen_ids = {n["id"] for n in topo}
+        topo.extend(n for n in nodes if n["id"] not in seen_ids)
+
+    # Group nodes into stage buckets
+    buckets: list[tuple[str, list[dict[str, Any]]]] = []
+    cur_label: str | None = None
+    cur_group: list[dict[str, Any]] = []
+
+    for idx, n in enumerate(topo):
+        cid = str(n.get("catalog_id") or "")
+        inferred = _infer_node_stage_key(n)
+        # Keep downsample transitions / view perms attached cleanly instead of creating tiny singleton groups
+        if inferred is None:
+            if cur_label == "Classifier / Head" or cid in ("flatten", "global_avg_pool2d", "adaptive_avg_pool2d") and idx >= len(topo) - 3:
+                inferred = "Classifier / Head"
+            elif cur_label is not None:
+                inferred = cur_label
+            else:
+                inferred = "Stem / Input" if idx < 4 else f"Stage {1 + (idx // 8)}"
+
+        if inferred == cur_label and cur_group:
+            cur_group.append(n)
+        else:
+            if cur_group and cur_label is not None:
+                buckets.append((cur_label, cur_group))
+            cur_label = inferred
+            cur_group = [n]
+    if cur_group and cur_label is not None:
+        buckets.append((cur_label, cur_group))
+
+    # Merge any tiny intermediate 1-2 node transitional buckets (e.g., reshape/transpose between stages)
+    merged: list[tuple[str, list[dict[str, Any]]]] = []
+    for title, items in buckets:
+        if (
+            merged
+            and len(items) <= 2
+            and title not in ("Stem / Input", "Classifier / Head")
+            and merged[-1][0] not in ("Stem / Input", "Classifier / Head")
+        ):
+            merged[-1][1].extend(items)
+        else:
+            merged.append((title, list(items)))
+
+    # Split overly large homogeneous buckets (> 14 nodes) into Stage Partitions so cards stay legible
+    final_stages: list[tuple[str, list[dict[str, Any]]]] = []
+    chunk_limit = max(max_cols * 2, 12)
+    for title, items in merged:
+        if len(items) <= chunk_limit or title in ("Stem / Input", "Classifier / Head"):
+            final_stages.append((title, items))
+        else:
+            part_count = math.ceil(len(items) / chunk_limit)
+            for p_i in range(part_count):
+                sub = items[p_i * chunk_limit : (p_i + 1) * chunk_limit]
+                final_stages.append((f"{title} ({p_i + 1}/{part_count})", sub))
+
+    # Assign clean multi-row coordinates & build collapsible frames
+    x_start = 80.0
+    col_step = 260.0
+    row_step = 175.0
+    stage_gap = 45.0
+    y_cursor = 95.0
+
+    pos_by_id: dict[str, dict[str, float]] = {}
+    frames: list[dict[str, Any]] = []
+    should_collapse_trunk = collapse_large and len(topo) > 36
+
+    for s_idx, (title, items) in enumerate(final_stages):
+        n_rows = max(1, math.ceil(len(items) / max_cols))
+        for local_i, node in enumerate(items):
+            r = local_i // max_cols
+            c = local_i % max_cols
+            pos_by_id[node["id"]] = {
+                "x": round(x_start + c * col_step, 1),
+                "y": round(y_cursor + r * row_step, 1),
+            }
+        is_trunk = title not in ("Stem / Input", "Classifier / Head") and len(items) >= 3
+        if len(items) >= 2:
+            frames.append(
+                {
+                    "id": f"frame_stage_{s_idx + 1}",
+                    "title": title,
+                    "node_ids": [item["id"] for item in items],
+                    "collapsed": bool(should_collapse_trunk and is_trunk),
+                    "color": _STAGE_PALETTE[s_idx % len(_STAGE_PALETTE)],
+                }
+            )
+        y_cursor += n_rows * row_step + stage_gap
+
+    updated_nodes = [{**n, "position": pos_by_id.get(n["id"], n.get("position", {"x": 80.0, "y": 95.0}))} for n in nodes]
+    return {"nodes": updated_nodes, "edges": edges, "frames": frames}
+
+
 def _build_resnet_cig(
     variant: str = "resnet50",
     num_classes: int = 1000,
@@ -1532,6 +1694,8 @@ def import_onnx_bytes(raw: bytes, model_name: str = "ONNX Model", max_bytes: int
             tensor_producer[t_out] = nid
 
     graph = {"nodes": nodes, "edges": edges, "frames": []}
+    if len(nodes) >= 12:
+        graph = structure_and_layout_graph(graph)
     draft = {
         "dataset_id": "ds_imported_onnx",
         "name": model_name,
@@ -1663,6 +1827,8 @@ def import_keras_archive(raw: bytes, model_name: str = "Keras Model", max_bytes:
         x_cur += 220.0
 
     graph = {"nodes": nodes, "edges": edges, "frames": []}
+    if len(nodes) >= 12:
+        graph = structure_and_layout_graph(graph)
     draft = {
         "dataset_id": "ds_imported_keras",
         "name": model_name,
@@ -2330,6 +2496,8 @@ def import_torch_checkpoint_bytes(
             node_key_pairs.append((nid, pairs))
 
         graph = {"nodes": nodes, "edges": edges, "frames": []}
+        if len(nodes) >= 12:
+            graph = structure_and_layout_graph(graph)
         task_card = build_task_card(draft)
         emitted = emit_pytorch_module(graph, task_card=task_card)
         attr_by_nid = {n["id"]: n["attr_name"] for n in emitted["ir"]["nodes"]}

@@ -146,7 +146,27 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
       )}
 
       {response && (
-        <div style={{ display: "grid", gap: 4, maxHeight: 140, overflow: "auto" }}>
+        <div style={{ display: "grid", gap: 4, maxHeight: "46vh", overflow: "auto" }}>
+          <div
+            className="mono"
+            style={{
+              display: "grid",
+              gridTemplateColumns: "1.4fr 1fr 0.7fr 0.6fr auto",
+              gap: 8,
+              alignItems: "center",
+              padding: "2px 8px",
+              fontSize: 10,
+              fontWeight: 600,
+              color: "var(--text-lo)",
+              textTransform: "uppercase",
+            }}
+          >
+            <span>File / Input</span>
+            <span>Predicted</span>
+            <span>Confidence</span>
+            <span>Latency</span>
+            <span>Feedback</span>
+          </div>
           {response.results.map((r, i) => (
             <div
               key={`${r.filename}-${i}`}
@@ -163,17 +183,22 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
                 fontSize: 11,
               }}
             >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.filename}</span>
-              <span style={{ color: "var(--success)", fontWeight: 600 }}>{r.predicted_label}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.filename}>{r.filename}</span>
+              <span style={{ color: "var(--text-hi)", fontWeight: 600 }}>{r.predicted_label}</span>
               <span style={{ color: "var(--cyan)" }}>{(r.confidence * 100).toFixed(1)}%</span>
               <span style={{ color: "var(--text-lo)" }}>{r.latency_ms} ms</span>
-              <button className="btn" style={{ height: 22, fontSize: 10, padding: "0 6px" }} onClick={() => void handleCorrect(r)}>
+              <button
+                className="btn"
+                style={{ height: 22, fontSize: 10, padding: "0 6px" }}
+                title="Override / record the true label for this sample"
+                onClick={() => void handleCorrect(r)}
+              >
                 {savedCorrections[r.filename] ? (
                   <>
                     <Check size={10} color="var(--success)" /> {savedCorrections[r.filename]}
                   </>
                 ) : (
-                  "Correct"
+                  "Fix Label"
                 )}
               </button>
             </div>

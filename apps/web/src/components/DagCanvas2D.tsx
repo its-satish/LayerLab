@@ -25,6 +25,7 @@ import {
   Clipboard,
   Copy,
   FolderPlus,
+  FoldVertical,
   HelpCircle,
   LayoutGrid,
   Lock,
@@ -35,6 +36,7 @@ import {
   Sliders,
   Sparkles,
   Trash2,
+  UnfoldVertical,
   Wand2,
   X,
 } from "lucide-react";
@@ -61,6 +63,7 @@ interface DagCanvas2DProps {
   onDeleteEdge: (edgeId: string) => void;
   onCreateFrame: (nodeIds: string[]) => void;
   onToggleFrameFold: (frameId: string) => void;
+  onToggleAllFrames?: () => void;
   onCopySelected: () => void;
   onPaste: () => void;
   canPaste: boolean;
@@ -68,6 +71,9 @@ interface DagCanvas2DProps {
   onValidateL1: () => void;
   interactionBanner?: { kind: "error" | "info"; message: string; fixes?: string[] } | null;
   onDismissBanner?: () => void;
+  propPhase?: "idle" | "forward" | "backward";
+  propActiveNodeId?: string | null;
+  propNodeHealth?: Record<string, string>;
 }
 
 interface PositionedGhost {
@@ -100,6 +106,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
   onDeleteEdge,
   onCreateFrame,
   onToggleFrameFold,
+  onToggleAllFrames,
   onCopySelected,
   onPaste,
   canPaste,
@@ -107,6 +114,9 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
   onValidateL1,
   interactionBanner,
   onDismissBanner,
+  propPhase = "idle",
+  propActiveNodeId = null,
+  propNodeHealth = {},
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 32, y: 40 });
@@ -658,26 +668,31 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
             const fam = spec ? EDGE_FAMILY_COLORS[spec.family] : { color: "#64748B", dashed: false };
             const isSelectedEdge = selectedEdgeId === edge.id;
             const isDropTarget = dropTargetEdgeId === edge.id;
+            const isPropEdge =
+              propPhase !== "idle" &&
+              Boolean(propActiveNodeId) &&
+              (propPhase === "forward" ? edge.from_node === propActiveNodeId : edge.to_node === propActiveNodeId);
+            const propColor = propPhase === "backward" ? "#A78BFA" : "#22D3EE";
             const midX = (x1 + x2) / 2;
             const midY = (y1 + y2) / 2;
 
             return (
               <g key={edge.id} style={{ pointerEvents: "stroke" }}>
-                {(isSelectedEdge || isDropTarget) && (
+                {(isSelectedEdge || isDropTarget || isPropEdge) && (
                   <path
                     d={pathD}
                     fill="none"
-                    stroke={isDropTarget ? "var(--cyan)" : "var(--primary)"}
-                    strokeWidth={6}
-                    strokeOpacity={0.38}
+                    stroke={isPropEdge ? propColor : isDropTarget ? "var(--cyan)" : "var(--primary)"}
+                    strokeWidth={isPropEdge ? 7 : 6}
+                    strokeOpacity={isPropEdge ? 0.55 : 0.38}
                   />
                 )}
                 <path
                   d={pathD}
                   fill="none"
-                  stroke={isDropTarget ? "var(--cyan)" : fam.color}
-                  strokeWidth={isDropTarget ? 3 : 2}
-                  strokeOpacity={isSelectedEdge || isDropTarget ? 0.95 : 0.76}
+                  stroke={isPropEdge ? propColor : isDropTarget ? "var(--cyan)" : fam.color}
+                  strokeWidth={isDropTarget || isPropEdge ? 3 : 2}
+                  strokeOpacity={isSelectedEdge || isDropTarget || isPropEdge ? 0.98 : 0.76}
                   strokeDasharray={fam.dashed ? "5 4" : undefined}
                 />
                 {/* Invisible wider hit path for clicking or context-menu on wire */}
@@ -869,6 +884,16 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
               return `${p.name.slice(0, 3)}=${Array.isArray(v) ? v.join("×") : String(v)}`;
             });
 
+          const isPropActive = propPhase !== "idle" && propActiveNodeId === node.id;
+          const nodeHealth = propNodeHealth[node.id];
+          const propShadow = isPropActive
+            ? propPhase === "backward"
+              ? "0 0 0 3px rgba(167,139,250,0.8), 0 0 22px rgba(124,92,255,0.65)"
+              : "0 0 0 3px rgba(34,211,238,0.85), 0 0 22px rgba(34,211,238,0.6)"
+            : nodeHealth && nodeHealth !== "healthy" && nodeHealth !== "frozen"
+              ? "0 0 0 2px rgba(255,197,61,0.7)"
+              : undefined;
+
           return (
             <div
               key={node.id}
@@ -877,6 +902,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
                 left: node.position.x,
                 top: node.position.y,
                 pointerEvents: "auto",
+                boxShadow: propShadow,
               }}
               onMouseDown={(e) => {
                 e.stopPropagation();
@@ -1514,9 +1540,20 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
         <span className="mono" style={{ fontSize: 11, color: "var(--text-mid)" }}>
           {Math.round(zoom * 100)}%
         </span>
-        <button className="btn btn-ghost" style={{ height: 24, padding: "0 6px" }} onClick={onAutoLayout} title="Auto-layout DAG">
+        <button className="btn btn-ghost" style={{ height: 24, padding: "0 6px" }} onClick={onAutoLayout} title="Auto-structure & layout DAG">
           <LayoutGrid size={13} /> Layout
         </button>
+        {onToggleAllFrames && (graph.frames.length > 0 || graph.nodes.length >= 12) && (
+          <button
+            className="btn btn-ghost"
+            style={{ height: 24, padding: "0 6px" }}
+            onClick={onToggleAllFrames}
+            title={graph.frames.some((f) => f.collapsed) ? "Expand all stage frames" : "Fold stages into compact blocks"}
+          >
+            {graph.frames.some((f) => f.collapsed) ? <UnfoldVertical size={13} /> : <FoldVertical size={13} />}
+            {graph.frames.some((f) => f.collapsed) ? "Expand" : "Fold"}
+          </button>
+        )}
         <button className="btn btn-ghost" style={{ height: 24, padding: "0 5px" }} onClick={() => setLegendOpen((o) => !o)} title="Toggle Edge Legend">
           <HelpCircle size={13} />
         </button>

@@ -283,13 +283,16 @@ button {
 }
 
 .left-panel {
-  width: clamp(235px, 21vw, 305px);
+  width: var(--left-w, 275px);
+  min-width: 210px;
+  max-width: min(560px, 55vw);
   flex-shrink: 0;
   background: var(--surface);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   z-index: 24;
 }
 
@@ -303,8 +306,8 @@ button {
 }
 
 .viewport-area {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 0;
+  min-height: 72px;
   min-width: 0;
   display: flex;
   position: relative;
@@ -313,24 +316,83 @@ button {
 }
 
 .inspector-panel {
-  width: clamp(265px, 24vw, 370px);
+  width: var(--right-w, 325px);
+  min-width: 240px;
+  max-width: min(640px, 55vw);
   flex-shrink: 0;
   background: var(--surface);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   min-height: 0;
+  overflow: hidden;
   z-index: 24;
 }
 
 .bottom-drawer {
-  height: clamp(165px, 24vh, 235px);
+  height: var(--bottom-h, 235px);
+  min-height: 140px;
+  max-height: 86vh;
   flex-shrink: 0;
   background: var(--surface);
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  overflow: hidden;
+}
+
+.bottom-drawer.expanded {
+  height: min(82vh, calc(100% - 88px)) !important;
+}
+
+.split-handle {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 28;
+  background: transparent;
+  transition: background 120ms ease;
+  touch-action: none;
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  border-radius: 99px;
+  background: var(--border);
+  transition: background 120ms ease;
+}
+
+.split-handle:hover::after,
+.split-handle.dragging::after {
+  background: var(--primary);
+}
+
+.split-handle-x {
+  width: 5px;
+  cursor: col-resize;
+}
+
+.split-handle-x::after {
+  top: 50%;
+  left: 1px;
+  width: 3px;
+  height: 36px;
+  transform: translateY(-50%);
+}
+
+.split-handle-y {
+  height: 5px;
+  cursor: row-resize;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+.split-handle-y::after {
+  left: 50%;
+  top: 1px;
+  width: 44px;
+  height: 3px;
+  transform: translateX(-50%);
 }
 
 .drawer-toolbar {
@@ -371,8 +433,27 @@ button {
 
 .panel-scroll {
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: var(--panel-pad);
+}
+
+.panel-scroll .input-field,
+.panel-scroll .segmented {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.panel-scroll .segmented button {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-scroll .btn {
+  max-width: 100%;
+  flex-shrink: 1;
 }
 
 .input-field {
@@ -598,6 +679,9 @@ button {
 }
 
 @media (max-width: 1020px) {
+  .split-handle-x {
+    display: none;
+  }
   .viewport-area.split-mode {
     flex-direction: column;
   }
@@ -606,7 +690,8 @@ button {
     left: 46px;
     top: 0;
     bottom: 0;
-    width: min(300px, calc(100vw - 56px));
+    width: min(320px, calc(100vw - 56px));
+    max-width: calc(100vw - 56px);
     box-shadow: var(--shadow-elevated);
   }
   .inspector-panel {
@@ -614,13 +699,14 @@ button {
     right: 0;
     top: 0;
     bottom: 0;
-    width: min(350px, calc(100vw - 56px));
+    width: min(360px, calc(100vw - 56px));
+    max-width: calc(100vw - 56px);
     box-shadow: var(--shadow-elevated);
   }
 }
 
 @media (max-height: 700px) {
-  .bottom-drawer {
-    height: clamp(140px, 26vh, 185px);
+  .bottom-drawer:not(.expanded) {
+    height: min(var(--bottom-h, 175px), 48vh);
   }
 }

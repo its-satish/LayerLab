@@ -4,7 +4,16 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { Dim, GraphDocument, GraphEvalResult, LayerDescriptor, TensorSpec } from "@layerlab/protocol";
 import { dimAsInt, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS, EDGE_FAMILY_COLORS } from "../lib/theme";
-import { Crosshair, Maximize2, Pause, Play, RotateCcw } from "lucide-react";
+import { Crosshair, FoldVertical, LayoutGrid, Maximize2, Pause, Play, RotateCcw, UnfoldVertical } from "lucide-react";
+
+type Viewport3DLayoutMode = "wrapped" | "tiers" | "map2d";
+
+interface PropHealthEntry {
+  health: string;
+  grad_norm?: number | null;
+  act_l2?: number;
+  weight_delta?: number | null;
+}
 
 interface ThreeArchViewportProps {
   graph: GraphDocument;
@@ -14,6 +23,12 @@ interface ThreeArchViewportProps {
   onSelect: (ids: string[]) => void;
   reducedMotion: boolean;
   theme: "dark" | "light";
+  propPhase?: "idle" | "forward" | "backward";
+  propActiveNodeId?: string | null;
+  propNodeHealth?: Record<string, PropHealthEntry>;
+  onAutoStructure?: () => void;
+  onToggleAllFrames?: () => void;
+  onToggleFrameFold?: (frameId: string) => void;
 }
 
 interface ProjectedLabel {
@@ -30,12 +45,15 @@ interface ProjectedLabel {
 
 interface SlabLayout {
   nodeId: string;
+  selectNodeId: string;
+  frameId?: string;
   center: THREE.Vector3;
   scale: THREE.Vector3;
   accent: string;
   status: "valid" | "warning" | "error";
   shapeLabel: string;
   name: string;
+  isComposite?: boolean;
 }
 
 /**
@@ -107,23 +125,107 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   onSelect,
   reducedMotion,
   theme,
+  propPhase = "idle",
+  propActiveNodeId = null,
+  propNodeHealth,
+  onAutoStructure,
+  onToggleAllFrames,
+  onToggleFrameFold,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [pulseEnabled, setPulseEnabled] = useState(!reducedMotion);
   const [hudLabels, setHudLabels] = useState<ProjectedLabel[]>([]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [canvasSize, setCanvasSize] = useState({ w: 1200, h: 800 });
+  const [layoutMode, setLayoutMode] = useState<Viewport3DLayoutMode>(() =>
+    graph.nodes.length >= 12 || graph.frames.length > 0 ? "wrapped" : "map2d"
+  );
+
+  // Automatically pick "wrapped" when switching onto a large flat graph (>18 nodes & wide x-span)
+  const autoModeKey = `${graph.nodes.length}:${graph.frames.length}`;
+  const lastAutoModeKeyRef = useRef<string>(autoModeKey);
+  useEffect(() => {
+    if (lastAutoModeKeyRef.current === autoModeKey) return;
+    lastAutoModeKeyRef.current = autoModeKey;
+    if (graph.nodes.length >= 14) {
+      setLayoutMode((prev) => (prev === "map2d" ? "wrapped" : prev));
+    }
+  }, [autoModeKey, graph.nodes.length]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const pulseRef = useRef(pulseEnabled && !reducedMotion);
   pulseRef.current = pulseEnabled && !reducedMotion;
+  const propPhaseRef = useRef(propPhase);
+  propPhaseRef.current = propPhase;
+  const propActiveNodeIdRef = useRef(propActiveNodeId);
+  propActiveNodeIdRef.current = propActiveNodeId;
+  const propHealthRef = useRef(propNodeHealth);
+  propHealthRef.current = propNodeHealth;
+  const onToggleFrameFoldRef = useRef(onToggleFrameFold);
+  onToggleFrameFoldRef.current = onToggleFrameFold;
 
-  const slabs = useMemo<SlabLayout[]>(() => {
-    if (graph.nodes.length === 0) return [];
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
+  const { slabs, displayEdges, collapsedCount } = useMemo(() => {
+    if (graph.nodes.length === 0) {
+      return { slabs: [] as SlabLayout[], displayEdges: graph.edges, collapsedCount: 0 };
+    }
+
+    const collapsedFrames = graph.frames.filter((f) => f.collapsed && f.node_ids.length > 0);
+    const hiddenNodeToFrame = new Map<string, string>();
+    for (const f of collapsedFrames) {
+      for (const nid of f.node_ids) hiddenNodeToFrame.set(nid, f.id);
+    }
+
+    // Build visual items in order (replacing collapsed frame spans with a composite Stage item)
+    type VisItem =
+      | { kind: "node"; id: string; stageKey: string; color?: string }
+      | { kind: "frame"; id: string; frame: (typeof collapsedFrames)[number]; stageKey: string; color?: string };
+
+    const frameByNode = new Map<string, { title: string; color?: string }>();
+    for (const f of graph.frames) {
+      for (const nid of f.node_ids) frameByNode.set(nid, { title: f.title, color: f.color });
+    }
+
+    const visItems: VisItem[] = [];
+    const seenFrames = new Set<string>();
+    const nodeMap = new Map(graph.nodes.map((n) => [n.id, n]));
+    for (const n of graph.nodes) {
+      const cfId = hiddenNodeToFrame.get(n.id);
+      if (cfId) {
+        if (!seenFrames.has(cfId)) {
+          seenFrames.add(cfId);
+          const cf = collapsedFrames.find((f) => f.id === cfId)!;
+          visItems.push({ kind: "frame", id: cf.id, frame: cf, stageKey: cf.title, color: cf.color });
+        }
+        continue;
+      }
+      const fMeta = frameByNode.get(n.id);
+      visItems.push({ kind: "node", id: n.id, stageKey: fMeta?.title ?? "auto", color: fMeta?.color });
+    }
+
+    // Assign stage groups for Wrapped / Tiers modes
+    const stageOrder: string[] = [];
+    const stageBuckets = new Map<string, VisItem[]>();
+    if (graph.frames.length > 0) {
+      for (const it of visItems) {
+        if (!stageBuckets.has(it.stageKey)) {
+          stageOrder.push(it.stageKey);
+          stageBuckets.set(it.stageKey, []);
+        }
+        stageBuckets.get(it.stageKey)!.push(it);
+      }
+    } else {
+      const perLane = Math.max(4, Math.min(8, Math.ceil(Math.sqrt(visItems.length))));
+      visItems.forEach((it, idx) => {
+        const key = `Stage ${Math.floor(idx / perLane) + 1}`;
+        if (!stageBuckets.has(key)) {
+          stageOrder.push(key);
+          stageBuckets.set(key, []);
+        }
+        stageBuckets.get(key)!.push(it);
+      });
+    }
+
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const n of graph.nodes) {
       minX = Math.min(minX, n.position.x);
       maxX = Math.max(maxX, n.position.x);
@@ -134,20 +236,99 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     const midY = (minY + maxY) / 2;
     const SCALE = 0.015;
 
-    return graph.nodes.map((node) => {
+    const coordsByVisId = new Map<string, THREE.Vector3>();
+    if (layoutMode === "wrapped") {
+      const maxCols = 6;
+      const stepX = 3.1;
+      const stepZ = 3.6;
+      const totalLanes = stageOrder.reduce((sum, k) => sum + Math.ceil(stageBuckets.get(k)!.length / maxCols), 0);
+      let laneCursor = -(totalLanes - 1) * 0.5;
+      for (const key of stageOrder) {
+        const items = stageBuckets.get(key)!;
+        const rows = Math.ceil(items.length / maxCols);
+        for (let r = 0; r < rows; r++) {
+          const rowSlice = items.slice(r * maxCols, (r + 1) * maxCols);
+          rowSlice.forEach((it, c) => {
+            const x = (c - (rowSlice.length - 1) * 0.5) * stepX;
+            const z = (laneCursor + r) * stepZ;
+            coordsByVisId.set(it.id, new THREE.Vector3(x, 0, z));
+          });
+        }
+        laneCursor += rows;
+      }
+    } else if (layoutMode === "tiers") {
+      const maxCols = 6;
+      const stepX = 2.9;
+      const stepY = 3.2;
+      const totalStages = stageOrder.length;
+      stageOrder.forEach((key, sIdx) => {
+        const items = stageBuckets.get(key)!;
+        const cols = Math.min(items.length, maxCols);
+        items.forEach((it, idx) => {
+          const r = Math.floor(idx / maxCols);
+          const c = idx % maxCols;
+          const x = (c - (cols - 1) * 0.5) * stepX;
+          const z = (r - 0.5) * 2.8 + (sIdx % 2 === 0 ? -1.4 : 1.4);
+          const yBase = sIdx * stepY + 0.15;
+          coordsByVisId.set(it.id, new THREE.Vector3(x, yBase + (totalStages > 1 ? 0 : 0), z));
+        });
+      });
+    }
+
+    const outSlabs: SlabLayout[] = visItems.map((it) => {
+      if (it.kind === "frame") {
+        const firstId = it.frame.node_ids[0];
+        const lastId = it.frame.node_ids[it.frame.node_ids.length - 1];
+        const lastEval = evalResult?.nodes[lastId];
+        const primaryOut = lastEval ? Object.values(lastEval.outputs)[0] ?? Object.values(lastEval.inputs)[0] : undefined;
+        const hasErr = it.frame.node_ids.some((nid) => evalResult?.nodes[nid]?.status === "error");
+        const baseScale = tensorToSlabScale(primaryOut);
+        const scale = new THREE.Vector3(Math.max(baseScale.x * 1.4, 1.35), Math.max(baseScale.y * 1.15, 1.3), Math.max(baseScale.z * 1.3, 1.35));
+        let center: THREE.Vector3;
+        if (layoutMode === "map2d") {
+          const members = it.frame.node_ids.map((id) => nodeMap.get(id)).filter(Boolean);
+          const avgX = members.reduce((a, m) => a + m!.position.x, 0) / Math.max(members.length, 1);
+          const avgY = members.reduce((a, m) => a + m!.position.y, 0) / Math.max(members.length, 1);
+          center = new THREE.Vector3((avgX - midX) * SCALE, scale.y * 0.5 + 0.25, (avgY - midY) * SCALE);
+        } else {
+          const basePos = coordsByVisId.get(it.id) ?? new THREE.Vector3();
+          center = new THREE.Vector3(basePos.x, basePos.y + scale.y * 0.5 + 0.2, basePos.z);
+        }
+        return {
+          nodeId: it.id,
+          selectNodeId: firstId,
+          frameId: it.frame.id,
+          center,
+          scale,
+          accent: it.frame.color ?? "#7C5CFF",
+          status: hasErr ? "error" : "valid",
+          shapeLabel: `${it.frame.node_ids.length} layers · ${primaryOut ? formatShape(primaryOut.dims) : "stage"}`,
+          name: it.frame.title,
+          isComposite: true,
+        };
+      }
+
+      const node = nodeMap.get(it.id)!;
       const desc = catalogMap.get(node.catalog_id);
       const nr = evalResult?.nodes[node.id];
       const primaryOut = nr ? Object.values(nr.outputs)[0] ?? Object.values(nr.inputs)[0] : undefined;
       const scale = tensorToSlabScale(primaryOut);
       const accent = desc ? CATEGORY_COLORS[desc.category] : "#7C5CFF";
-      const x = (node.position.x - midX) * SCALE;
-      const z = (node.position.y - midY) * SCALE;
-      const y = (node.position.z ?? 0) * SCALE + scale.y * 0.5 + 0.15;
+      let center: THREE.Vector3;
+      if (layoutMode === "map2d") {
+        const x = (node.position.x - midX) * SCALE;
+        const z = (node.position.y - midY) * SCALE;
+        const y = (node.position.z ?? 0) * SCALE + scale.y * 0.5 + 0.15;
+        center = new THREE.Vector3(x, y, z);
+      } else {
+        const basePos = coordsByVisId.get(it.id) ?? new THREE.Vector3();
+        center = new THREE.Vector3(basePos.x, basePos.y + scale.y * 0.5 + 0.15, basePos.z);
+      }
       const shapeLabel = primaryOut ? formatShape(primaryOut.dims) : "unconnected";
-
       return {
         nodeId: node.id,
-        center: new THREE.Vector3(x, y, z),
+        selectNodeId: node.id,
+        center,
         scale,
         accent,
         status: nr?.status ?? "valid",
@@ -155,7 +336,22 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
         name: node.label || desc?.name || node.catalog_id,
       };
     });
-  }, [graph.nodes, evalResult, catalogMap]);
+
+    // Remap edges cleanly across collapsed Stage frames
+    const edgeOut: typeof graph.edges = [];
+    const seenEdgePairs = new Set<string>();
+    for (const e of graph.edges) {
+      const fKey = hiddenNodeToFrame.get(e.from_node) ?? e.from_node;
+      const tKey = hiddenNodeToFrame.get(e.to_node) ?? e.to_node;
+      if (fKey === tKey) continue;
+      const pairKey = `${fKey}->${tKey}`;
+      if (seenEdgePairs.has(pairKey)) continue;
+      seenEdgePairs.add(pairKey);
+      edgeOut.push({ ...e, from_node: fKey, to_node: tKey });
+    }
+
+    return { slabs: outSlabs, displayEdges: edgeOut, collapsedCount: collapsedFrames.length };
+  }, [graph.nodes, graph.edges, graph.frames, evalResult, catalogMap, layoutMode]);
 
   const slabsRef = useRef(slabs);
   slabsRef.current = slabs;
@@ -173,8 +369,8 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   } | null>(null);
   const themeRef = useRef(theme);
   themeRef.current = theme;
-  const edgesRef = useRef(graph.edges);
-  edgesRef.current = graph.edges;
+  const edgesRef = useRef(displayEdges);
+  edgesRef.current = displayEdges;
   const evalRef = useRef(evalResult);
   evalRef.current = evalResult;
   const onSelectRef = useRef(onSelect);
@@ -226,17 +422,41 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     grid.position.y = 0;
     scene.add(grid);
 
+    let currentGridSpan = 90;
+    const ensureGridBounds = (extent: number, activeTheme: "dark" | "light") => {
+      const targetSpan = Math.max(90, Math.ceil((extent * 1.55) / 20) * 20);
+      const isLight = activeTheme === "light";
+      controls.maxDistance = Math.max(120, extent * 3.0);
+      camera.far = Math.max(400, extent * 6.0);
+      camera.updateProjectionMatrix();
+      scene.fog = new THREE.FogExp2(
+        isLight ? 0xf3f5f9 : 0x0a0c10,
+        Math.min(isLight ? 0.012 : 0.018, 0.55 / Math.max(extent, 22))
+      );
+      if (targetSpan !== currentGridSpan) {
+        currentGridSpan = targetSpan;
+        scene.remove(grid);
+        grid.geometry.dispose();
+        (grid.material as THREE.Material).dispose();
+        const divs = Math.min(90, Math.max(30, Math.round(targetSpan / 2)));
+        grid = new THREE.GridHelper(targetSpan, divs, isLight ? 0xcbd5e1 : 0x2a3140, isLight ? 0xe2e8f0 : 0x171b24);
+        grid.position.y = 0;
+        scene.add(grid);
+      }
+    };
+
     const applyTheme = (t: "dark" | "light") => {
       const isLight = t === "light";
-      scene.fog = new THREE.FogExp2(isLight ? 0xf3f5f9 : 0x0a0c10, isLight ? 0.012 : 0.018);
       ambient.intensity = isLight ? 1.05 : 0.75;
       keyLight.intensity = isLight ? 1.45 : 1.35;
       scene.remove(grid);
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
-      grid = new THREE.GridHelper(90, 45, isLight ? 0xcbd5e1 : 0x2a3140, isLight ? 0xe2e8f0 : 0x171b24);
+      const divs = Math.min(90, Math.max(30, Math.round(currentGridSpan / 2)));
+      grid = new THREE.GridHelper(currentGridSpan, divs, isLight ? 0xcbd5e1 : 0x2a3140, isLight ? 0xe2e8f0 : 0x171b24);
       grid.position.y = 0;
       scene.add(grid);
+      ensureGridBounds(currentGridSpan / 1.55, t);
     };
     applyTheme(themeRef.current);
 
@@ -329,20 +549,46 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       const curSel = selectedSetRef.current;
       const curEdges = edgesRef.current;
       const curEval = evalRef.current;
+      const curHealth = propHealthRef.current;
+
+      // Dynamically expand 3D grid bounds & OrbitControls to always contain the full model
+      if (curSlabs.length > 0) {
+        const box = new THREE.Box3();
+        for (const s of curSlabs) {
+          box.expandByPoint(s.center.clone().add(s.scale.clone().multiplyScalar(0.5)));
+          box.expandByPoint(s.center.clone().sub(s.scale.clone().multiplyScalar(0.5)));
+        }
+        const sz = box.getSize(new THREE.Vector3());
+        const ctr = box.getCenter(new THREE.Vector3());
+        const maxExtent = Math.max(sz.x, sz.z, Math.abs(ctr.x) * 2 + sz.x, Math.abs(ctr.z) * 2 + sz.z, 24);
+        ensureGridBounds(maxExtent, themeRef.current);
+      }
 
       for (const s of curSlabs) {
-        const isSel = curSel.has(s.nodeId);
-        const isErr = s.status === "error";
-        const mesh = new THREE.Mesh(unitBoxGeo, getSlabMat(s.accent, isSel, isErr));
+        const isPropHit =
+          propPhaseRef.current !== "idle" &&
+          (propActiveNodeIdRef.current === s.nodeId || propActiveNodeIdRef.current === s.selectNodeId);
+        const hInfo = curHealth?.[s.nodeId] ?? curHealth?.[s.selectNodeId];
+        const healthBad = hInfo?.health === "exploding" || hInfo?.health === "non_finite";
+        const isSel = curSel.has(s.nodeId) || curSel.has(s.selectNodeId) || isPropHit;
+        const isErr = s.status === "error" || healthBad;
+        const slabAccent = isPropHit
+          ? propPhaseRef.current === "backward"
+            ? "#A78BFA"
+            : "#22D3EE"
+          : hInfo?.health === "vanishing"
+            ? "#F59E0B"
+            : s.accent;
+        const mesh = new THREE.Mesh(unitBoxGeo, getSlabMat(slabAccent, isSel, isErr));
         mesh.position.copy(s.center);
         mesh.scale.copy(s.scale);
-        mesh.userData = { nodeId: s.nodeId };
+        mesh.userData = { nodeId: s.nodeId, selectNodeId: s.selectNodeId, frameId: s.frameId };
 
-        const wire = new THREE.LineSegments(unitEdgesGeo, getEdgeMat(s.accent, isSel, isErr));
+        const wire = new THREE.LineSegments(unitEdgesGeo, getEdgeMat(slabAccent, isSel, isErr));
         mesh.add(wire);
 
         // Floor shadow plate for depth perception
-        const plateMat = getEdgeMat(s.accent, isSel, isErr);
+        const plateMat = getEdgeMat(slabAccent, isSel, isErr);
         const plate = new THREE.LineSegments(unitEdgesGeo, plateMat);
         plate.position.set(s.center.x, 0.02, s.center.z);
         plate.scale.set(s.scale.x, 0.02, s.scale.z);
@@ -460,17 +706,30 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(pickMeshes, false);
-      const hitId = hits[0]?.object.userData?.nodeId as string | undefined;
-      if (hitId) {
-        onSelectRef.current([hitId]);
+      const hitData = hits[0]?.object.userData as { nodeId?: string; selectNodeId?: string; frameId?: string } | undefined;
+      if (hitData?.nodeId) {
+        onSelectRef.current([hitData.selectNodeId ?? hitData.nodeId]);
       } else {
         onSelectRef.current([]);
+      }
+    };
+
+    const onDblClick = (e: MouseEvent) => {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(pickMeshes, false);
+      const frameId = hits[0]?.object.userData?.frameId as string | undefined;
+      if (frameId && onToggleFrameFoldRef.current) {
+        onToggleFrameFoldRef.current(frameId);
       }
     };
 
     renderer.domElement.addEventListener("pointerdown", onPointerDown);
     renderer.domElement.addEventListener("pointermove", onPointerMove);
     renderer.domElement.addEventListener("pointerup", onPointerUp);
+    renderer.domElement.addEventListener("dblclick", onDblClick);
 
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
@@ -505,10 +764,13 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       controls.update();
 
       if (pulseInstanced) {
-        pulseInstanced.visible = pulseRef.current;
-        if (pulseRef.current) {
+        pulseInstanced.visible = pulseRef.current || propPhaseRef.current !== "idle";
+        if (pulseInstanced.visible) {
+          const isBwd = propPhaseRef.current === "backward";
+          pulseMat.color.setHex(isBwd ? 0xa78bfa : propPhaseRef.current === "forward" ? 0x22d3ee : 0xffffff);
           for (let i = 0; i < curveRefs.length; i++) {
-            const t = (elapsed * 0.45 + i * 0.13) % 1;
+            const rawT = (elapsed * (propPhaseRef.current !== "idle" ? 0.85 : 0.45) + i * 0.13) % 1;
+            const t = isBwd ? 1 - rawT : rawT;
             const pos = curveRefs[i].curve.getPointAt(t);
             dummy.position.copy(pos);
             dummy.updateMatrix();
@@ -557,6 +819,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("dblclick", onDblClick);
       for (const g of rebuildEdgeGeos) g.dispose();
       for (const m of rebuildEdgeMats) m.dispose();
       if (pulseInstanced) pulseInstanced.dispose();
@@ -574,7 +837,16 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   // Incrementally update 3D slabs & wires without tearing down WebGL context
   useEffect(() => {
     sceneApiRef.current?.rebuild();
-  }, [slabs, graph.edges, evalResult, selectedIds]);
+  }, [slabs, displayEdges, evalResult, selectedIds, propPhase, propActiveNodeId, propNodeHealth]);
+
+  // Auto-fit camera whenever layout mode, node count, or collapsed stage count changes
+  const fitSignature = `${slabs.length}:${collapsedCount}:${layoutMode}`;
+  const lastFitSigRef = useRef<string>(fitSignature);
+  useEffect(() => {
+    if (lastFitSigRef.current === fitSignature) return;
+    lastFitSigRef.current = fitSignature;
+    sceneApiRef.current?.fitAll();
+  }, [fitSignature]);
 
   // Dynamically sync Three.js fog/grid/lighting to active Dark/Light theme
   useEffect(() => {
@@ -627,6 +899,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
           right: 10,
           display: "flex",
           flexWrap: "wrap",
+          alignItems: "center",
           gap: 4,
           background: "var(--surface-glass)",
           padding: 4,
@@ -636,6 +909,53 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
           maxWidth: "calc(100% - 20px)",
         }}
       >
+        <div className="segmented" style={{ padding: 1 }}>
+          <button
+            className={layoutMode === "wrapped" ? "active" : ""}
+            style={{ padding: "2px 7px", fontSize: 10.5 }}
+            onClick={() => setLayoutMode("wrapped")}
+            title="Wrap stages into compact multi-row lanes inside the grid"
+          >
+            Wrapped
+          </button>
+          <button
+            className={layoutMode === "tiers" ? "active" : ""}
+            style={{ padding: "2px 7px", fontSize: 10.5 }}
+            onClick={() => setLayoutMode("tiers")}
+            title="Stack stages vertically as 3D elevation tiers"
+          >
+            Tiers
+          </button>
+          <button
+            className={layoutMode === "map2d" ? "active" : ""}
+            style={{ padding: "2px 7px", fontSize: 10.5 }}
+            onClick={() => setLayoutMode("map2d")}
+            title="Follow 2D canvas positions 1:1"
+          >
+            2D Map
+          </button>
+        </div>
+        {onAutoStructure && (
+          <button
+            className="btn btn-ghost"
+            style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+            onClick={onAutoStructure}
+            title="Structure model into neat stage rows & frames"
+          >
+            <LayoutGrid size={13} /> Structure
+          </button>
+        )}
+        {onToggleAllFrames && (graph.frames.length > 0 || graph.nodes.length >= 12) && (
+          <button
+            className="btn btn-ghost"
+            style={{ height: 26, padding: "0 8px", fontSize: 11 }}
+            onClick={onToggleAllFrames}
+            title={collapsedCount > 0 ? "Expand all folded stages" : "Fold backbone stages into compact macro blocks"}
+          >
+            {collapsedCount > 0 ? <UnfoldVertical size={13} /> : <FoldVertical size={13} />}
+            {collapsedCount > 0 ? "Expand Stages" : "Fold Stages"}
+          </button>
+        )}
         <button
           className="btn btn-ghost"
           style={{ height: 26, padding: "0 8px" }}

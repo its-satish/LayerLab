@@ -38,7 +38,6 @@ def suggest_baselines(
         draft = None
 
     target_task = (tc or {}).get("task", "image_classification")
-    target_modality = (tc or {}).get("modality", "image")
     sample_count = ((profile or {}).get("counts") or {}).get("train", 100)
 
     engine = IncrementalShapeEngine()
@@ -49,15 +48,19 @@ def suggest_baselines(
         "text_classification": ["bilstm_text", "gru_text", "transformer_block", "causal_lm_classifier"],
         "tabular_classification": ["tabular_mlp", "tabular_resmlp"],
         "tabular_regression": ["tabular_regressor", "tabular_gated_fusion"],
+        "time_series_classification": ["bilstm_text", "gru_text", "transformer_block"],
+        "time_series_regression": ["tabular_regressor", "tabular_mlp"],
+        "semantic_segmentation": ["seg_conv_transpose", "pixel_shuffle_sr"],
+        "object_detection": ["detection_head_cnn"],
+        "audio_classification": ["audio_conv1d"],
+        "multimodal_classification": ["tabular_gated_fusion", "vgg_lite"],
     }.get(target_task, [])
 
     ordered_ids = list(priority_order) + [tid for tid in TEMPLATES if tid not in priority_order]
     for tid in ordered_ids:
         tpl = TEMPLATES[tid]
         tpl_draft = tpl["dataset_draft"]
-        if tpl_draft["task"] != target_task and tpl_draft["modality"] != target_modality:
-            continue
-        if tpl_draft["task"] != target_task:
+        if tpl_draft["task"] != target_task and tid not in priority_order:
             continue
 
         graph = json.loads(json.dumps(tpl["graph"]))

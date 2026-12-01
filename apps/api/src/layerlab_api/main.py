@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Annotated, Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
@@ -17,6 +18,8 @@ from .codegen import (
 from .datasets import (
     bind_dataset_to_project,
     create_sample_dataset,
+    get_dataset_media_bytes,
+    get_dataset_preview,
     ingest_local_dataset,
     ingest_uploaded_dataset,
     reprofile_dataset,
@@ -37,6 +40,7 @@ from .importer import (
     import_torch_checkpoint_bytes,
     import_zoo_model,
     inspect_checkpoint_security,
+    structure_and_layout_graph,
 )
 from .models import (
     BindDatasetRequest,
@@ -44,10 +48,12 @@ from .models import (
     CodeDiffRequest,
     CodeEmitRequest,
     DatasetDraftModel,
+    DatasetUpdateRequest,
     DraftAutosaveRequest,
     EditImpactRequest,
     GhostCommitRequest,
     GhostSuggestRequest,
+    GraphDocumentModel,
     HeadAdaptRequest,
     ImportZooRequest,
     InverseSolveRequestModel,
@@ -56,6 +62,7 @@ from .models import (
     PresetsApplyRequest,
     ProjectCreateRequest,
     ProjectUpdateRequest,
+    PropagationProbeRequest,
     ReprofileDatasetRequest,
     SampleDatasetRequest,
     StartRunRequest,
@@ -65,6 +72,7 @@ from .models import (
     VersionSnapshotRequest,
     VramEstimateRequest,
 )
+from .propagation import probe_forward_backward
 from .suggestions import commit_ghost_chain, suggest_ghosts
 from .templates import TEMPLATES, build_task_card
 from .testbench import run_testbench_batch, run_testbench_quick_sample
@@ -223,6 +231,15 @@ def autosave_draft(version_id: str, req: DraftAutosaveRequest) -> dict:
 def derive_task_card(draft: DatasetDraftModel) -> dict:
     d = draft.model_dump()
     return {"dataset_draft": d, "task_card": build_task_card(d)}
+
+
+@app.post("/api/graph/auto-layout")
+def auto_layout_graph(graph: GraphDocumentModel, collapse_large: bool = True, max_cols: int = 6) -> dict:
+    return structure_and_layout_graph(
+        graph.model_dump(),
+        max_cols=max(2, min(int(max_cols), 12)),
+        collapse_large=collapse_large,
+    )
 
 
 @app.post("/api/validate/l1")
@@ -414,12 +431,23 @@ async def upload_dataset(
     override_modality: Annotated[str | None, Form()] = None,
     override_task: Annotated[str | None, Form()] = None,
     split_strategy: Annotated[str, Form()] = "stratified",
+    split_ratios: Annotated[str | None, Form()] = None,
     seed: Annotated[int, Form()] = 42,
     target_image_size: Annotated[int, Form()] = 48,
     max_seq_len: Annotated[int, Form()] = 64,
+    window_size: Annotated[int, Form()] = 32,
+    window_stride: Annotated[int, Form()] = 8,
     label_column: Annotated[str | None, Form()] = None,
     text_column: Annotated[str | None, Form()] = None,
+    group_column: Annotated[str | None, Form()] = None,
 ) -> dict:
+    parsed_ratios: list[float] | None = None
+    if split_ratios and split_ratios.strip():
+        raw_sr = split_ratios.strip()
+        try:
+            parsed_ratios = [float(x) for x in (json.loads(raw_sr) if raw_sr.startswith("[") else raw_sr.split(","))]
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid split_ratios format") from exc
     file_tuples: list[tuple[str, bytes]] = []
     for f in files:
         content = await f.read()
@@ -432,11 +460,15 @@ async def upload_dataset(
             override_modality=override_modality or None,
             override_task=override_task or None,
             split_strategy=split_strategy,
+            split_ratios=parsed_ratios,
             seed=seed,
             target_image_size=target_image_size,
             max_seq_len=max_seq_len,
+            window_size=window_size,
+            window_stride=window_stride,
             label_column=label_column or None,
             text_column=text_column or None,
+            group_column=group_column or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -452,11 +484,15 @@ def ingest_local_dataset_route(req: LocalDatasetRequest) -> dict:
             override_modality=req.override_modality,
             override_task=req.override_task,
             split_strategy=req.split_strategy,
+            split_ratios=req.split_ratios,
             seed=req.seed,
             target_image_size=req.target_image_size,
             max_seq_len=req.max_seq_len,
+            window_size=req.window_size,
+            window_stride=req.window_stride,
             label_column=req.label_column,
             text_column=req.text_column,
+            group_column=req.group_column,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -470,6 +506,38 @@ def get_dataset(dataset_id: str) -> dict:
     return ds
 
 
+@app.get("/api/datasets/{dataset_id}/preview")
+def preview_dataset_route(
+    dataset_id: str,
+    split: str = "all",
+    class_filter: str | None = None,
+    quality_filter: str = "all",
+    offset: int = 0,
+    limit: int = 24,
+) -> dict:
+    try:
+        return get_dataset_preview(
+            db,
+            dataset_id,
+            split=split,
+            class_filter=class_filter or None,
+            quality_filter=quality_filter,
+            offset=max(0, offset),
+            limit=max(1, min(limit, 100)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.get("/api/datasets/{dataset_id}/media/{item_id}")
+def dataset_media_route(dataset_id: str, item_id: str, size: int = 180, overlay: bool = True) -> Response:
+    try:
+        raw, mime = get_dataset_media_bytes(db, dataset_id, item_id, max_size=max(32, min(size, 640)), overlay=overlay)
+        return Response(content=raw, media_type=mime)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @app.post("/api/datasets/{dataset_id}/profile")
 def profile_dataset(dataset_id: str, req: ReprofileDatasetRequest) -> dict:
     try:
@@ -479,14 +547,50 @@ def profile_dataset(dataset_id: str, req: ReprofileDatasetRequest) -> dict:
             override_modality=req.override_modality,
             override_task=req.override_task,
             split_strategy=req.split_strategy,
+            split_ratios=req.split_ratios,
             seed=req.seed,
             target_image_size=req.target_image_size,
             max_seq_len=req.max_seq_len,
+            window_size=req.window_size,
+            window_stride=req.window_stride,
+            label_column=req.label_column,
+            text_column=req.text_column,
+            group_column=req.group_column,
             dedupe=req.dedupe,
+            dedupe_mode=req.dedupe_mode,
+            phash_threshold=req.phash_threshold,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+
+@app.post("/api/probe/propagation")
+def probe_propagation_route(req: PropagationProbeRequest) -> dict:
+    try:
+        return probe_forward_backward(
+            db,
+            graph=req.graph.model_dump(),
+            task_card=req.task_card.model_dump() if req.task_card else None,
+            project_id=req.project_id,
+            dataset_id=req.dataset_id,
+            split=req.split,
+            sample_index=req.sample_index,
+            batch_size=req.batch_size,
+        )
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+
+@app.patch("/api/datasets/{dataset_id}")
+def rename_dataset_route(dataset_id: str, req: DatasetUpdateRequest) -> dict:
+    cleaned = req.name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Dataset name cannot be empty")
+    ds = db.rename_dataset(dataset_id, cleaned)
+    if ds is None:
+        raise HTTPException(status_code=404, detail="Dataset not found")
+    return ds
 
 
 @app.delete("/api/datasets/{dataset_id}")
@@ -543,6 +647,14 @@ def get_run(run_id: str) -> dict:
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     return run
+
+
+@app.get("/api/runs/{run_id}/propagation")
+def get_run_propagation(run_id: str) -> dict:
+    rep = run_manager.get_run_propagation(run_id)
+    if rep is None:
+        raise HTTPException(status_code=404, detail="No propagation snapshot available for this run")
+    return rep
 
 
 @app.post("/api/runs/{run_id}/stop")

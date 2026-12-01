@@ -507,11 +507,45 @@ class ProjectDatabase:
                 "updated_at": r["updated_at"],
             }
 
+    def rename_dataset(self, dataset_id: str, name: str) -> dict[str, Any] | None:
+        cleaned = name.strip()
+        if not cleaned:
+            return None
+        now = _now_iso()
+        with self._conn() as conn:
+            r = conn.execute("SELECT profile_json FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+            if r is None:
+                return None
+            profile = json.loads(r["profile_json"])
+            profile["name"] = cleaned
+            conn.execute(
+                "UPDATE datasets SET name = ?, profile_json = ?, updated_at = ? WHERE id = ?",
+                (cleaned, json.dumps(profile), now, dataset_id),
+            )
+            conn.execute(
+                "UPDATE projects SET dataset_profile_json = ? WHERE dataset_id = ?",
+                (json.dumps(profile), dataset_id),
+            )
+        return self.get_dataset(dataset_id)
+
     def delete_dataset(self, dataset_id: str) -> bool:
         with self._conn() as conn:
+            row = conn.execute("SELECT storage_path FROM datasets WHERE id = ?", (dataset_id,)).fetchone()
+            if row is None:
+                return False
             conn.execute("UPDATE projects SET dataset_id = NULL, dataset_profile_json = NULL WHERE dataset_id = ?", (dataset_id,))
+            conn.execute("DELETE FROM dataset_snapshots WHERE dataset_id = ?", (dataset_id,))
             res = conn.execute("DELETE FROM datasets WHERE id = ?", (dataset_id,))
-            return res.rowcount > 0
+        if res.rowcount > 0 and row["storage_path"]:
+            managed_root = (self.db_path.parent / "datasets").resolve()
+            try:
+                sp = Path(row["storage_path"]).resolve()
+                if sp.is_dir() and managed_root in sp.parents:
+                    import shutil
+                    shutil.rmtree(sp, ignore_errors=True)
+            except OSError:
+                pass
+        return res.rowcount > 0
 
     def bind_dataset_to_project(
         self,

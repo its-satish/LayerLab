@@ -12,8 +12,8 @@ import type {
 import { CatalogIndex, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS } from "../lib/theme";
 import type { DatasetRecord, ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
-import { DatasetStudioPanel } from "./DatasetStudioPanel";
-import { AlertCircle, Check, CheckCircle2, Database, Download, FolderPlus, Layers, Lock, Pencil, Plus, Search, Star, Trash2, Upload, X } from "lucide-react";
+import { DatasetStudioPanel, type DatasetIngestOptions, type DatasetReprofileOptions } from "./DatasetStudioPanel";
+import { AlertCircle, Check, CheckCircle2, Database, Download, FolderKanban, FolderPlus, Layers, Lock, Pencil, Plus, Search, Star, Trash2, Upload, X } from "lucide-react";
 
 export type RailTab = "catalog" | "outline" | "dataset" | "projects";
 
@@ -32,10 +32,14 @@ interface LeftSidebarProps {
   datasets: DatasetRecord[];
   datasetLoading: boolean;
   onCreateSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
-  onUploadDataset: (name: string, files: FileList, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
-  onIngestLocalDataset?: (name: string, path: string, opts: { targetSize: number; maxSeq: number; strategy: string }) => Promise<void>;
-  onDedupeDataset: (datasetId: string) => Promise<void>;
+  onUploadDataset: (name: string, files: FileList, opts: DatasetIngestOptions) => Promise<void>;
+  onIngestLocalDataset?: (name: string, path: string, opts: DatasetIngestOptions) => Promise<void>;
+  onDedupeDataset: (datasetId: string, mode?: "exact" | "phash" | "both" | "group_lock", phashThreshold?: number) => Promise<void>;
+  onReprofileDataset?: (datasetId: string, opts: DatasetReprofileOptions) => Promise<void>;
+  onPreviewDataset?: (dataset: DatasetRecord) => void;
   onBindDataset: (datasetId: string) => Promise<void>;
+  onRenameDataset?: (datasetId: string, name: string) => Promise<void>;
+  onDeleteDataset?: (datasetId: string) => Promise<void>;
   onOpenBaselines: () => void;
   projects: ProjectSummary[];
   activeProject: ProjectRecord | null;
@@ -77,7 +81,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onUploadDataset,
   onIngestLocalDataset,
   onDedupeDataset,
+  onReprofileDataset,
+  onPreviewDataset,
   onBindDataset,
+  onRenameDataset,
+  onDeleteDataset,
   onOpenBaselines,
   projects,
   activeProject,
@@ -349,12 +357,20 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
             )}
           </div>
         </div>
-        <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border)" }}>
-          <div className="segmented" style={{ width: "100%" }}>
-            <button style={{ flex: 1 }} className={datasetMode === "studio" ? "active" : ""} onClick={() => setDatasetMode("studio")}>
+        <div style={{ padding: "8px 10px", borderBottom: "1px solid var(--border)", minWidth: 0 }}>
+          <div className="segmented" style={{ width: "100%", maxWidth: "100%", display: "flex" }}>
+            <button
+              style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", padding: "3px 6px", fontSize: 11 }}
+              className={datasetMode === "studio" ? "active" : ""}
+              onClick={() => setDatasetMode("studio")}
+            >
               Studio & Upload
             </button>
-            <button style={{ flex: 1 }} className={datasetMode === "draft" ? "active" : ""} onClick={() => setDatasetMode("draft")}>
+            <button
+              style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", padding: "3px 6px", fontSize: 11 }}
+              className={datasetMode === "draft" ? "active" : ""}
+              onClick={() => setDatasetMode("draft")}
+            >
               Draft Contract
             </button>
           </div>
@@ -369,7 +385,11 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               onUploadFiles={onUploadDataset}
               onIngestLocalPath={onIngestLocalDataset}
               onDedupe={onDedupeDataset}
+              onReprofile={onReprofileDataset}
+              onPreviewDataset={onPreviewDataset}
               onBindToProject={onBindDataset}
+              onRenameDataset={onRenameDataset}
+              onDeleteDataset={onDeleteDataset}
               onOpenBaselines={onOpenBaselines}
             />
           ) : (
@@ -630,7 +650,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                       }}
                     >
                       <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                        <Layers size={12} color={active ? "var(--primary)" : "var(--text-lo)"} style={{ flexShrink: 0 }} />
+                        <FolderKanban size={12} color={active ? "var(--primary)" : "var(--text-lo)"} style={{ flexShrink: 0 }} />
                         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</span>
                       </div>
                       <div className="mono" style={{ fontSize: 10.5, color: "var(--text-lo)", marginTop: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>

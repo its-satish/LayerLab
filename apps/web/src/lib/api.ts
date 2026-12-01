@@ -57,17 +57,111 @@ export interface DatasetProfile {
   name: string;
   modality: string;
   task: string;
+  detected_pattern?: string;
   counts: { total: number; train: number; val: number; test: number };
   classes: { num: number; multilabel: boolean; names: string[]; distribution: Record<string, number> };
   input: { layout: string; shape: Array<number | string>; channels: number };
   stats: Record<string, unknown>;
-  quality: { corrupt: number; corrupt_files: string[]; duplicates: number; leakage: number; imbalance_ratio: number };
+  quality: {
+    corrupt: number;
+    corrupt_files: string[];
+    duplicates: number;
+    near_duplicates?: number;
+    leakage: number;
+    imbalance_ratio: number;
+  };
   splits: { strategy: string; seed: number; ratios: number[] };
   feasibility: Array<{ rule: string; severity: string; message: string; recommendation: string }>;
   preview: Array<{ id: string; rel_path: string; label: string | number; snippet?: string }>;
   snapshot_hash: string;
   status: string;
   is_provisional: boolean;
+}
+
+export interface DatasetPreviewItem {
+  id: string;
+  split: "train" | "val" | "test";
+  rel_path: string;
+  label: string | number;
+  group?: string | null;
+  is_duplicate: boolean;
+  has_image: boolean;
+  media_url?: string | null;
+  dims?: string;
+  annotations_count?: number;
+  has_mask?: boolean;
+  snippet?: string;
+  features?: number[];
+}
+
+export interface DatasetPreviewResponse {
+  dataset_id: string;
+  name: string;
+  modality: string;
+  task: string;
+  detected_pattern: string;
+  feature_names: string[];
+  class_names: string[];
+  counts: { total: number; train: number; val: number; test: number };
+  total_matching: number;
+  offset: number;
+  limit: number;
+  items: DatasetPreviewItem[];
+}
+
+export interface PropagationNodeReport {
+  node_id: string;
+  label: string;
+  catalog_id: string;
+  attr_name: string;
+  forward: {
+    out_shape: number[];
+    mean: number;
+    std: number;
+    min: number;
+    max: number;
+    l2_norm: number;
+    zero_fraction: number;
+    finite: boolean;
+  };
+  backward: {
+    grad_shape: number[];
+    grad_l2_norm: number | null;
+    grad_mean: number | null;
+    grad_max: number | null;
+    param_grad_norm: number | null;
+    finite: boolean;
+  };
+  health: "healthy" | "vanishing" | "exploding" | "dead" | "non_finite" | "frozen";
+  feature_grid_b64?: string | null;
+  weight_l2?: number | null;
+  weight_delta?: number | null;
+}
+
+export interface PropagationProbeReport {
+  task: string;
+  live_training?: boolean;
+  epoch?: number;
+  step?: number;
+  loss_value: number;
+  used_real_sample: boolean;
+  sample_label: string | number | null;
+  sample_rel_path: string | null;
+  loaded_pretrained_tensors: number;
+  topo_order: string[];
+  health_summary: Record<string, number>;
+  prediction: {
+    task: string;
+    predicted_value?: number;
+    predicted_class?: string;
+    confidence?: number;
+    top_probs?: Array<{ label: string; prob: number }>;
+    output_shape?: number[];
+  };
+  saliency_overlay_b64?: string | null;
+  gradcam_overlay_b64?: string | null;
+  gradcam_node_id?: string | null;
+  nodes: PropagationNodeReport[];
 }
 
 export interface DatasetRecord {
@@ -432,12 +526,55 @@ export const api = {
   ingestLocalDataset: (body: {
     path: string;
     name?: string;
+    override_modality?: string | null;
+    override_task?: string | null;
     target_image_size?: number;
     max_seq_len?: number;
+    window_size?: number;
+    window_stride?: number;
     split_strategy?: string;
+    split_ratios?: [number, number, number];
+    label_column?: string | null;
+    text_column?: string | null;
+    group_column?: string | null;
   }) => req<DatasetRecord>("/api/datasets/local", { method: "POST", body: JSON.stringify(body) }),
-  reprofileDataset: (datasetId: string, body: { dedupe?: boolean; split_strategy?: string; target_image_size?: number; max_seq_len?: number }) =>
-    req<DatasetRecord>(`/api/datasets/${datasetId}/profile`, { method: "POST", body: JSON.stringify(body) }),
+  reprofileDataset: (
+    datasetId: string,
+    body: {
+      dedupe?: boolean;
+      dedupe_mode?: "exact" | "phash" | "both" | "group_lock";
+      phash_threshold?: number;
+      override_modality?: string | null;
+      override_task?: string | null;
+      split_strategy?: string;
+      split_ratios?: [number, number, number];
+      seed?: number;
+      target_image_size?: number;
+      max_seq_len?: number;
+      window_size?: number;
+      window_stride?: number;
+      label_column?: string | null;
+      text_column?: string | null;
+      group_column?: string | null;
+    }
+  ) => req<DatasetRecord>(`/api/datasets/${datasetId}/profile`, { method: "POST", body: JSON.stringify(body) }),
+  renameDataset: (datasetId: string, name: string) =>
+    req<DatasetRecord>(`/api/datasets/${datasetId}`, { method: "PATCH", body: JSON.stringify({ name }) }),
+  deleteDataset: (datasetId: string) =>
+    req<{ deleted: boolean }>(`/api/datasets/${datasetId}`, { method: "DELETE" }),
+  previewDataset: (
+    datasetId: string,
+    params?: { split?: string; class_filter?: string; quality_filter?: string; offset?: number; limit?: number }
+  ) => {
+    const sp = new URLSearchParams();
+    if (params?.split) sp.set("split", params.split);
+    if (params?.class_filter) sp.set("class_filter", params.class_filter);
+    if (params?.quality_filter) sp.set("quality_filter", params.quality_filter);
+    if (params?.offset !== undefined) sp.set("offset", String(params.offset));
+    if (params?.limit !== undefined) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return req<DatasetPreviewResponse>(`/api/datasets/${datasetId}/preview${qs ? `?${qs}` : ""}`);
+  },
   bindDataset: (projectId: string, datasetId: string, allowCrossTask = false) =>
     req<{
       blocked_requires_fork: boolean;
@@ -460,6 +597,7 @@ export const api = {
     req<RunRecord>("/api/runs", { method: "POST", body: JSON.stringify({ project_id: projectId, config }) }),
   listRuns: (projectId: string) => req<RunRecord[]>(`/api/runs?project_id=${encodeURIComponent(projectId)}`),
   getRun: (runId: string) => req<RunRecord>(`/api/runs/${runId}`),
+  getRunPropagation: (runId: string) => req<PropagationProbeReport>(`/api/runs/${runId}/propagation`),
   stopRun: (runId: string) => req<RunRecord>(`/api/runs/${runId}/stop`, { method: "POST" }),
   evaluateTest: (runId: string) =>
     req<{ run_id: string; split: string; test_eval_count: number; holdout_locked: boolean; holdout_warning: string | null; report: EvalReport }>(
@@ -505,6 +643,11 @@ export const api = {
     req<{ settings: { offline_mode: boolean; cache_dir: string }; models: ModelZooEntry[] }>(
       `/api/import/zoo?q=${encodeURIComponent(q)}&offline_only=${offlineOnly}`
     ),
+  autoLayoutGraph: (graph: GraphDocument, collapseLarge = true, maxCols = 6) =>
+    req<GraphDocument>(`/api/graph/auto-layout?collapse_large=${collapseLarge}&max_cols=${maxCols}`, {
+      method: "POST",
+      body: JSON.stringify(graph),
+    }),
   getCache: () =>
     req<{ settings: { offline_mode: boolean; cache_dir: string }; entries: Array<{ model_id: string; source_format: string; family: string; license: string; fidelity_tier: string; sha256: string; size_bytes: number; params_count: number; cached_at: string }> }>(
       "/api/import/cache"
@@ -598,4 +741,13 @@ export const api = {
       "/api/finetune/apply-preset",
       { method: "POST", body: JSON.stringify(body) }
     ),
+  probePropagation: (body: {
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    project_id?: string;
+    dataset_id?: string;
+    split?: "train" | "val" | "test";
+    sample_index?: number;
+    batch_size?: number;
+  }) => req<PropagationProbeReport>("/api/probe/propagation", { method: "POST", body: JSON.stringify(body) }),
 };

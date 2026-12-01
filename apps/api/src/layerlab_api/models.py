@@ -50,24 +50,32 @@ class GraphDocumentModel(BaseModel):
     viewport: dict[str, float] | None = None
 
 
+ModalityLiteral = Literal["image", "text", "tabular", "audio", "multimodal"]
+TaskKindLiteral = Literal[
+    "image_classification",
+    "text_classification",
+    "tabular_regression",
+    "tabular_classification",
+    "time_series_classification",
+    "time_series_regression",
+    "object_detection",
+    "semantic_segmentation",
+    "audio_classification",
+    "multimodal_classification",
+]
+SplitStrategyLiteral = Literal["stratified", "grouped", "temporal", "random", "preserve_source"]
+
+
 class DatasetDraftModel(BaseModel):
     dataset_id: str = "ds_draft_1"
     name: str
-    modality: Literal["image", "text", "tabular", "audio"]
-    task: Literal[
-        "image_classification",
-        "text_classification",
-        "tabular_regression",
-        "tabular_classification",
-        "object_detection",
-        "semantic_segmentation",
-        "audio_classification",
-    ]
-    input_layout: Literal["NCHW", "BTD", "BD", "BCL"]
+    modality: ModalityLiteral
+    task: TaskKindLiteral
+    input_layout: Literal["NCHW", "BTD", "BD", "BCL", "ANY"]
     input_shape: list[int | str]
     num_classes: int = Field(default=10, ge=1)
     class_names: list[str] = Field(default_factory=list)
-    split_strategy: Literal["stratified", "grouped", "temporal", "random"] = "stratified"
+    split_strategy: SplitStrategyLiteral = "stratified"
     split_ratios: tuple[float, float, float] = (0.7, 0.15, 0.15)
     is_provisional: bool = True
 
@@ -92,6 +100,10 @@ class ProjectCreateRequest(BaseModel):
 class ProjectUpdateRequest(BaseModel):
     name: str | None = None
     dataset_draft: DatasetDraftModel | None = None
+
+
+class DatasetUpdateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
 
 
 class VersionSnapshotRequest(BaseModel):
@@ -173,24 +185,46 @@ class SampleDatasetRequest(BaseModel):
 class LocalDatasetRequest(BaseModel):
     path: str
     name: str | None = None
-    override_modality: Literal["image", "text", "tabular"] | None = None
-    override_task: Literal["image_classification", "text_classification", "tabular_classification", "tabular_regression"] | None = None
-    split_strategy: Literal["stratified", "grouped", "temporal", "random"] = "stratified"
+    override_modality: ModalityLiteral | None = None
+    override_task: TaskKindLiteral | None = None
+    split_strategy: SplitStrategyLiteral = "stratified"
+    split_ratios: tuple[float, float, float] | list[float] | None = None
     seed: int = 42
     target_image_size: int = Field(default=48, ge=16, le=512)
     max_seq_len: int = Field(default=64, ge=8, le=1024)
+    window_size: int = Field(default=32, ge=4, le=512)
+    window_stride: int = Field(default=8, ge=1, le=256)
     label_column: str | None = None
     text_column: str | None = None
+    group_column: str | None = None
 
 
 class ReprofileDatasetRequest(BaseModel):
-    override_modality: Literal["image", "text", "tabular"] | None = None
-    override_task: Literal["image_classification", "text_classification", "tabular_classification", "tabular_regression"] | None = None
-    split_strategy: Literal["stratified", "grouped", "temporal", "random"] = "stratified"
+    override_modality: ModalityLiteral | None = None
+    override_task: TaskKindLiteral | None = None
+    split_strategy: SplitStrategyLiteral = "stratified"
+    split_ratios: tuple[float, float, float] | list[float] | None = None
     seed: int = 42
     target_image_size: int = Field(default=48, ge=16, le=512)
     max_seq_len: int = Field(default=64, ge=8, le=1024)
+    window_size: int = Field(default=32, ge=4, le=512)
+    window_stride: int = Field(default=8, ge=1, le=256)
+    label_column: str | None = None
+    text_column: str | None = None
+    group_column: str | None = None
     dedupe: bool = False
+    dedupe_mode: Literal["exact", "phash", "both", "group_lock"] = "exact"
+    phash_threshold: int = Field(default=4, ge=0, le=32)
+
+
+class PropagationProbeRequest(BaseModel):
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    project_id: str | None = None
+    dataset_id: str | None = None
+    split: Literal["train", "val", "test"] = "val"
+    sample_index: int = Field(default=0, ge=0, le=5000)
+    batch_size: int = Field(default=2, ge=1, le=16)
 
 
 class BindDatasetRequest(BaseModel):

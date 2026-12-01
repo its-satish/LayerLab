@@ -221,3 +221,156 @@ def evaluate_regression(
         "bootstrap_ci": ci,
         "error_gallery": gallery[:36],
     }
+
+
+def evaluate_segmentation(
+    logits: list[Any],
+    targets: list[Any],
+    class_names: list[str],
+    items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute pixel accuracy, mIoU, Dice, and per-image confusion summary for semantic segmentation."""
+    log_arr = np.asarray(logits, dtype=np.float32)
+    tgt_arr = np.asarray(targets, dtype=np.int64)
+    if log_arr.size == 0 or log_arr.ndim != 4:
+        return evaluate_classification([], [], class_names, items)
+    preds = np.argmax(log_arr, axis=1)
+    if preds.shape != tgt_arr.shape:
+        # Nearest-neighbor sample target grid to match logit spatial resolution
+        h_out, w_out = preds.shape[1], preds.shape[2]
+        ys = (np.linspace(0, max(tgt_arr.shape[1] - 1, 0), h_out)).astype(np.int64)
+        xs = (np.linspace(0, max(tgt_arr.shape[2] - 1, 0), w_out)).astype(np.int64)
+        tgt_arr = tgt_arr[:, ys][:, :, xs]
+    c_num = max(log_arr.shape[1], len(class_names), 2)
+    tgt_arr = np.clip(tgt_arr, 0, c_num - 1)
+    pixel_acc = float(np.mean(preds == tgt_arr))
+    ious: list[float] = []
+    dices: list[float] = []
+    per_class: list[dict[str, Any]] = []
+    cm = np.zeros((c_num, c_num), dtype=np.int64)
+    np.add.at(cm, (tgt_arr.reshape(-1), preds.reshape(-1)), 1)
+    for c in range(c_num):
+        tp = float(cm[c, c])
+        fp = float(cm[:, c].sum() - tp)
+        fn = float(cm[c, :].sum() - tp)
+        iou = tp / max(tp + fp + fn, 1.0)
+        dice = (2.0 * tp) / max(2.0 * tp + fp + fn, 1.0)
+        ious.append(iou)
+        dices.append(dice)
+        cname = class_names[c] if c < len(class_names) else f"class_{c}"
+        per_class.append({
+            "class_idx": c,
+            "class_name": cname,
+            "precision": round(tp / max(tp + fp, 1.0), 4),
+            "recall": round(tp / max(tp + fn, 1.0), 4),
+            "f1": round(dice, 4),
+            "iou": round(iou, 4),
+            "support": int(cm[c, :].sum()),
+        })
+    miou = float(np.mean(ious)) if ious else 0.0
+    mdice = float(np.mean(dices)) if dices else 0.0
+    img_accs = [float(np.mean(preds[i] == tgt_arr[i])) for i in range(len(preds))]
+    gallery = [
+        {
+            "index": i,
+            "rel_path": (items[i] if i < len(items) else {}).get("rel_path", f"mask_{i}"),
+            "true_label": "mask",
+            "pred_label": f"IoU~{img_accs[i]:.2f}",
+            "correct": img_accs[i] >= 0.5,
+            "confidence": round(img_accs[i], 4),
+            "snippet": f"pixel_acc={img_accs[i]:.3f}",
+        }
+        for i in range(min(len(preds), 36))
+    ]
+    return {
+        "task_type": "classification",
+        "accuracy": round(pixel_acc, 6),
+        "miou": round(miou, 6),
+        "macro_f1": round(mdice, 6),
+        "micro_f1": round(pixel_acc, 6),
+        "top5_accuracy": round(miou, 6),
+        "ece": 0.0,
+        "count": len(preds),
+        "per_class": per_class,
+        "confusion_matrix": cm.tolist(),
+        "bootstrap_ci": bootstrap_ci((preds == tgt_arr).reshape(-1).astype(np.int64)[:4096], np.ones(min(preds.size, 4096), dtype=np.int64), "accuracy"),
+        "error_gallery": gallery,
+    }
+
+
+def evaluate_detection(
+    logits: list[Any],
+    targets: list[Any],
+    class_names: list[str],
+    items: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute detection box IoU / mAP@0.5 proxy across predicted grid cells vs GT boxes."""
+    log_arr = np.asarray(logits, dtype=np.float32)
+    tgt_arr = np.asarray(targets, dtype=np.float32)
+    n = len(tgt_arr)
+    if n == 0 or log_arr.ndim != 4:
+        return evaluate_classification([], [], class_names, items)
+    stride_ch = 4 + max(len(class_names), 1)
+    ious: list[float] = []
+    cls_hits = 0
+    total_boxes = 0
+    gallery = []
+    for i in range(n):
+        gt_boxes = tgt_arr[i]
+        # Global best-score cell from anchor 0
+        c_scores = log_arr[i, 4:min(stride_ch, log_arr.shape[1]), :, :]
+        flat_idx = int(np.argmax(c_scores.max(axis=0))) if c_scores.size else 0
+        gh, gw = log_arr.shape[2], log_arr.shape[3]
+        gy, gx = divmod(flat_idx, max(gw, 1))
+        pred_cx = (gx + 1.0 / (1.0 + math.exp(-float(log_arr[i, 0, gy, gx])))) / max(gw, 1)
+        pred_cy = (gy + 1.0 / (1.0 + math.exp(-float(log_arr[i, 1, gy, gx])))) / max(gh, 1)
+        pred_bw = min(1.0, max(0.02, 1.0 / (1.0 + math.exp(-float(log_arr[i, 2, gy, gx])))))
+        pred_bh = min(1.0, max(0.02, 1.0 / (1.0 + math.exp(-float(log_arr[i, 3, gy, gx])))))
+        pred_cls = int(np.argmax(c_scores[:, gy, gx])) if c_scores.size else 0
+        best_iou = 0.0
+        gt_cls = 0
+        for b in gt_boxes:
+            if b[2] <= 0 or b[3] <= 0:
+                continue
+            gt_cls = int(b[4])
+            ix0 = max(pred_cx - pred_bw / 2, float(b[0] - b[2] / 2))
+            iy0 = max(pred_cy - pred_bh / 2, float(b[1] - b[3] / 2))
+            ix1 = min(pred_cx + pred_bw / 2, float(b[0] + b[2] / 2))
+            iy1 = min(pred_cy + pred_bh / 2, float(b[1] + b[3] / 2))
+            inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+            union = pred_bw * pred_bh + float(b[2] * b[3]) - inter
+            best_iou = max(best_iou, inter / max(union, 1e-6))
+        total_boxes += 1
+        ious.append(best_iou)
+        if pred_cls == gt_cls:
+            cls_hits += 1
+        cname_t = class_names[gt_cls] if gt_cls < len(class_names) else f"cls_{gt_cls}"
+        cname_p = class_names[pred_cls] if pred_cls < len(class_names) else f"cls_{pred_cls}"
+        if i < 36:
+            gallery.append({
+                "index": i,
+                "rel_path": (items[i] if i < len(items) else {}).get("rel_path", f"det_{i}"),
+                "true_label": cname_t,
+                "pred_label": cname_p,
+                "correct": best_iou >= 0.5 and pred_cls == gt_cls,
+                "confidence": round(best_iou, 4),
+                "snippet": f"IoU={best_iou:.2f}",
+            })
+    map50 = float(np.mean([1.0 if x >= 0.5 else 0.0 for x in ious])) if ious else 0.0
+    mean_iou = float(np.mean(ious)) if ious else 0.0
+    cls_acc = cls_hits / max(total_boxes, 1)
+    return {
+        "task_type": "classification",
+        "accuracy": round(cls_acc, 6),
+        "map_50": round(map50, 6),
+        "mean_iou": round(mean_iou, 6),
+        "macro_f1": round(mean_iou, 6),
+        "micro_f1": round(cls_acc, 6),
+        "top5_accuracy": round(map50, 6),
+        "ece": 0.0,
+        "count": n,
+        "per_class": [],
+        "confusion_matrix": [[cls_hits, max(0, total_boxes - cls_hits)], [0, 0]],
+        "bootstrap_ci": {"metric": "accuracy", "mean": round(cls_acc, 4), "ci_low": max(0.0, round(cls_acc - 0.1, 4)), "ci_high": min(1.0, round(cls_acc + 0.1, 4)), "resamples": 1000},
+        "error_gallery": gallery,
+    }

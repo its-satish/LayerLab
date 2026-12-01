@@ -11,9 +11,12 @@ def _task_card_for_draft(draft: dict[str, Any] | None) -> dict[str, Any] | None:
         "text_classification": ("head_text_classification", ["cross_entropy", "focal_loss"], ["accuracy", "macro_f1", "ece"]),
         "tabular_classification": ("head_tabular_classification", ["cross_entropy"], ["accuracy", "macro_f1", "ece"]),
         "tabular_regression": ("head_tabular_regression", ["mse", "huber"], ["rmse", "mae", "r2"]),
+        "time_series_classification": ("head_text_classification", ["cross_entropy", "focal_loss"], ["accuracy", "macro_f1", "ece"]),
+        "time_series_regression": ("head_tabular_regression", ["mse", "huber"], ["rmse", "mae", "r2"]),
         "object_detection": ("head_detection_box", ["ciou_plus_ce"], ["map_50", "map_50_95"]),
         "semantic_segmentation": ("head_segmentation_mask", ["ce_plus_dice"], ["miou", "dice"]),
         "audio_classification": ("head_image_classification", ["cross_entropy"], ["accuracy", "macro_f1"]),
+        "multimodal_classification": ("head_tabular_classification", ["cross_entropy", "focal_loss"], ["accuracy", "macro_f1", "ece"]),
     }
     task = draft["task"]
     head, losses, metrics = presets[task]
@@ -21,7 +24,7 @@ def _task_card_for_draft(draft: dict[str, Any] | None) -> dict[str, Any] | None:
         "task": task,
         "modality": draft["modality"],
         "required_head": head,
-        "num_classes": 1 if task == "tabular_regression" else draft["num_classes"],
+        "num_classes": 1 if "regression" in task else draft["num_classes"],
         "losses": losses,
         "metrics": metrics,
         "locked_input_shape": draft["input_shape"],

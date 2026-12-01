@@ -5,6 +5,7 @@ import type {
   EvalReport,
   L3ValidationReport,
   ProjectRecord,
+  PropagationProbeReport,
   RunConfig,
   RunRecord,
   ValidationLadderReport,
@@ -13,6 +14,7 @@ import { CATEGORY_COLORS, EDGE_FAMILY_COLORS, formatCompactNumber } from "../lib
 import { TrainingPanel } from "./TrainingPanel";
 import { EvaluationPanel } from "./EvaluationPanel";
 import { TestBenchPanel } from "./TestBenchPanel";
+import { PropagationPanel } from "./PropagationPanel";
 import {
   Activity,
   AlertCircle,
@@ -21,13 +23,18 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  Flame,
   FlaskConical,
+  Maximize2,
+  Minimize2,
   PackageCheck,
   Palette,
   Play,
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+
+export type BottomDrawerTab = "validation" | "propflow" | "train" | "eval" | "testbench" | "l4diff" | "diagnostics" | "legend" | "ir";
 
 interface BottomDrawerProps {
   project: ProjectRecord | null;
@@ -52,6 +59,27 @@ interface BottomDrawerProps {
   onRunLadderServer: (maxTier?: "L5" | "L6") => void;
   onExportBundle: () => void;
   onSelectNode: (nodeId: string) => void;
+  expanded?: boolean;
+  onToggleExpand?: () => void;
+  onStartResize?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  resizing?: boolean;
+  activeTab?: BottomDrawerTab;
+  onChangeTab?: (tab: BottomDrawerTab) => void;
+  propReport?: PropagationProbeReport | null;
+  propLoading?: boolean;
+  propError?: string | null;
+  propPhase?: "idle" | "forward" | "backward";
+  propActiveNodeId?: string | null;
+  selectedNodeId?: string | null;
+  propSplit?: "train" | "val" | "test";
+  propSampleIndex?: number;
+  onChangePropSplit?: (s: "train" | "val" | "test") => void;
+  onChangePropSampleIndex?: (idx: number) => void;
+  onRunPropProbe?: () => Promise<void>;
+  onPlayPropAnimation?: (mode: "forward" | "backward" | "cycle") => void;
+  onStopPropAnimation?: () => void;
+  liveFlowOnTrain?: boolean;
+  onToggleLiveFlowOnTrain?: (next: boolean) => void;
 }
 
 export const BottomDrawer: React.FC<BottomDrawerProps> = ({
@@ -77,8 +105,34 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   onRunLadderServer,
   onExportBundle,
   onSelectNode,
+  expanded = false,
+  onToggleExpand,
+  onStartResize,
+  resizing = false,
+  activeTab,
+  onChangeTab,
+  propReport = null,
+  propLoading = false,
+  propError = null,
+  propPhase = "idle",
+  propActiveNodeId = null,
+  selectedNodeId = null,
+  propSplit = "val",
+  propSampleIndex = 0,
+  onChangePropSplit,
+  onChangePropSampleIndex,
+  onRunPropProbe,
+  onPlayPropAnimation,
+  onStopPropAnimation,
+  liveFlowOnTrain = true,
+  onToggleLiveFlowOnTrain,
 }) => {
-  const [tab, setTab] = useState<"validation" | "train" | "eval" | "testbench" | "l4diff" | "diagnostics" | "legend" | "ir">("validation");
+  const [internalTab, setInternalTab] = useState<BottomDrawerTab>("validation");
+  const tab = activeTab ?? internalTab;
+  const setTab = (next: BottomDrawerTab) => {
+    setInternalTab(next);
+    onChangeTab?.(next);
+  };
   const [collapsed, setCollapsed] = useState(false);
 
   const l1Pass = evalResult?.valid ?? false;
@@ -104,10 +158,21 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
 
   return (
     <section
-      className="bottom-drawer"
-      style={collapsed ? { height: "auto" } : undefined}
+      className={`bottom-drawer ${expanded && !collapsed ? "expanded" : ""}`}
+      style={collapsed ? { height: "auto", minHeight: 0 } : undefined}
       aria-label="Validation and Diagnostics Drawer"
     >
+      {onStartResize && !collapsed && (
+        <div
+          className={`split-handle split-handle-y ${resizing ? "dragging" : ""}`}
+          onPointerDown={onStartResize}
+          onDoubleClick={onToggleExpand}
+          title="Drag to resize bottom panel (double-click to expand/restore)"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize bottom drawer"
+        />
+      )}
       <div className="drawer-toolbar" style={{ borderBottom: collapsed ? "none" : "1px solid var(--border)" }}>
         <div className="drawer-tab-group">
           <button
@@ -123,6 +188,20 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
             }}
           >
             <ShieldCheck size={13} /> Ladder ({evalResult?.issues.length ?? 0})
+          </button>
+          <button
+            className="btn btn-ghost"
+            style={{
+              height: 26,
+              color: tab === "propflow" ? "var(--text-hi)" : undefined,
+              background: tab === "propflow" ? "var(--hover)" : undefined,
+            }}
+            onClick={() => {
+              setTab("propflow");
+              setCollapsed(false);
+            }}
+          >
+            <Flame size={13} color="var(--cyan)" /> Prop Flow
           </button>
           <button
             className="btn btn-ghost"
@@ -257,6 +336,20 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
           >
             <PackageCheck size={12} color="var(--cyan)" /> {exportLoading ? "Packing..." : "Export Bundle"}
           </button>
+          {onToggleExpand && (
+            <button
+              className="btn btn-ghost"
+              style={{ height: 24, padding: "0 6px" }}
+              onClick={() => {
+                setCollapsed(false);
+                onToggleExpand();
+              }}
+              title={expanded ? "Restore bottom drawer height" : "Expand bottom drawer to cover most of workspace"}
+              aria-label={expanded ? "Restore bottom drawer" : "Expand bottom drawer"}
+            >
+              {expanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+          )}
           <button
             className="btn btn-ghost"
             style={{ height: 24, padding: "0 6px" }}
@@ -373,6 +466,27 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
                 )}
               </div>
             </div>
+          )}
+
+          {tab === "propflow" && onRunPropProbe && onChangePropSplit && onChangePropSampleIndex && onPlayPropAnimation && onStopPropAnimation && (
+            <PropagationPanel
+              report={propReport}
+              loading={propLoading}
+              error={propError}
+              propPhase={propPhase}
+              activeNodeId={propActiveNodeId}
+              selectedNodeId={selectedNodeId}
+              split={propSplit}
+              sampleIndex={propSampleIndex}
+              onChangeSplit={onChangePropSplit}
+              onChangeSampleIndex={onChangePropSampleIndex}
+              onRunProbe={onRunPropProbe}
+              onPlayAnimation={onPlayPropAnimation}
+              onStopAnimation={onStopPropAnimation}
+              onSelectNode={onSelectNode}
+              liveFlowOnTrain={liveFlowOnTrain}
+              onToggleLiveFlowOnTrain={onToggleLiveFlowOnTrain}
+            />
           )}
 
           {tab === "train" && (

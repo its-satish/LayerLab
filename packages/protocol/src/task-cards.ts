@@ -28,6 +28,18 @@ const TASK_CARD_PRESETS: Record<
     metrics: ["rmse", "mae", "r2"],
     default_layout: "BD",
   },
+  time_series_classification: {
+    required_head: "head_text_classification",
+    losses: ["cross_entropy", "focal_loss"],
+    metrics: ["accuracy", "macro_f1", "ece"],
+    default_layout: "BTD",
+  },
+  time_series_regression: {
+    required_head: "head_tabular_regression",
+    losses: ["mse", "huber"],
+    metrics: ["rmse", "mae", "r2"],
+    default_layout: "BTD",
+  },
   object_detection: {
     required_head: "head_detection_box",
     losses: ["ciou_plus_ce"],
@@ -46,6 +58,12 @@ const TASK_CARD_PRESETS: Record<
     metrics: ["accuracy", "macro_f1"],
     default_layout: "BCL",
   },
+  multimodal_classification: {
+    required_head: "head_tabular_classification",
+    losses: ["cross_entropy", "focal_loss"],
+    metrics: ["accuracy", "macro_f1", "ece"],
+    default_layout: "BD",
+  },
 };
 
 export function buildTaskCardFromDraft(draft: DatasetDraft): TaskCard {
@@ -54,7 +72,7 @@ export function buildTaskCardFromDraft(draft: DatasetDraft): TaskCard {
     task: draft.task,
     modality: draft.modality,
     required_head: preset.required_head,
-    num_classes: draft.task === "tabular_regression" ? 1 : draft.num_classes,
+    num_classes: draft.task.includes("regression") ? 1 : draft.num_classes,
     losses: preset.losses,
     metrics: preset.metrics,
     locked_input_shape: draft.input_shape,

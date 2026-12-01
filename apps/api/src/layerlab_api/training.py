@@ -16,7 +16,12 @@ from .codegen import emit_preprocess_module, emit_pytorch_module
 from .db import ProjectDatabase
 from .diagnostics import collect_diagnostics
 from .engine import IncrementalShapeEngine
-from .evaluation import evaluate_classification, evaluate_regression
+from .evaluation import (
+    evaluate_classification,
+    evaluate_detection,
+    evaluate_regression,
+    evaluate_segmentation,
+)
 from .importer import apply_finetune_preset
 from .validation import run_validation_ladder
 
@@ -137,12 +142,13 @@ def _kill_process_tree(pid: int | None, job_handle: int | None = None) -> None:
 
 
 _TRAIN_WORKER_SCRIPT = r'''
-import json, math, os, random, sys, time
+import base64, io, json, math, os, random, sys, time
 from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from PIL import Image
 from safetensors.torch import save_file
 
 artifact_dir = Path(sys.argv[1])
@@ -153,6 +159,7 @@ from preprocess import PreprocessConfig, collate_manifest_batch
 
 cfg = json.loads((artifact_dir / "run_config.json").read_text(encoding="utf-8"))
 manifest = json.loads((artifact_dir / "manifest_snapshot.json").read_text(encoding="utf-8"))
+ir_meta = json.loads((artifact_dir / "ir_nodes.json").read_text(encoding="utf-8")) if (artifact_dir / "ir_nodes.json").exists() else {"nodes": [], "topo_order": []}
 
 seed = int(cfg.get("seed", 42))
 random.seed(seed)
@@ -171,6 +178,8 @@ else:
 
 prep_cfg = PreprocessConfig()
 is_reg = "regression" in prep_cfg.task
+is_seg = prep_cfg.task == "semantic_segmentation"
+is_det = prep_cfg.task == "object_detection"
 train_items = list(manifest["splits"]["train"])
 val_items = list(manifest["splits"]["val"]) or list(manifest["splits"]["train"][:max(1, len(train_items) // 4)])
 
@@ -180,6 +189,46 @@ def emit(ev):
 def build_criterion():
     if is_reg:
         return nn.HuberLoss() if cfg.get("loss") == "huber" else nn.MSELoss()
+    if is_seg:
+        def seg_loss(logits, targets):
+            tgt = targets
+            if logits.ndim == 4 and targets.shape[1:] != logits.shape[2:]:
+                tgt = F.interpolate(targets.unsqueeze(1).float(), size=logits.shape[2:], mode="nearest").squeeze(1).long()
+            tgt = tgt.clamp(0, max(logits.shape[1] - 1, 0))
+            ce = F.cross_entropy(logits, tgt)
+            probs = torch.softmax(logits, dim=1)
+            onehot = F.one_hot(tgt, num_classes=logits.shape[1]).permute(0, 3, 1, 2).float()
+            inter = (probs * onehot).sum(dim=(0, 2, 3))
+            denom = (probs + onehot).sum(dim=(0, 2, 3)) + 1e-6
+            dice = 1.0 - ((2.0 * inter + 1e-6) / denom).mean()
+            return ce + 0.5 * dice
+        return seg_loss
+    if is_det:
+        def det_loss(logits, targets):
+            if logits.ndim != 4:
+                return F.mse_loss(logits.float(), torch.zeros_like(logits.float()))
+            bsz, ch, gh, gw = logits.shape
+            n_cls = max(prep_cfg.num_classes, 1)
+            stride_ch = min(ch, 4 + n_cls)
+            total = logits.sum() * 0.0
+            valid_n = 0
+            for b in range(bsz):
+                for box in targets[b]:
+                    if box[2] <= 0 or box[3] <= 0:
+                        continue
+                    gx = int(min(gw - 1, max(0, float(box[0]) * gw)))
+                    gy = int(min(gh - 1, max(0, float(box[1]) * gh)))
+                    pred_xy = torch.sigmoid(logits[b, 0:2, gy, gx])
+                    pred_wh = torch.sigmoid(logits[b, 2:4, gy, gx])
+                    tgt_xy = torch.tensor([float(box[0]) * gw - gx, float(box[1]) * gh - gy], device=logits.device).clamp(0.0, 1.0)
+                    tgt_wh = box[2:4].clamp(0.0, 1.0)
+                    total = total + F.smooth_l1_loss(pred_xy, tgt_xy) + F.smooth_l1_loss(pred_wh, tgt_wh)
+                    if stride_ch > 4:
+                        cls_tgt = int(box[4].item()) % (stride_ch - 4)
+                        total = total + F.cross_entropy(logits[b, 4:stride_ch, gy, gx].unsqueeze(0), torch.tensor([cls_tgt], device=logits.device))
+                    valid_n += 1
+            return total / max(valid_n, 1)
+        return det_loss
     imb = cfg.get("imbalance_mode", "none")
     weight_tensor = None
     if imb == "class_weights" and train_items:
@@ -302,6 +351,72 @@ def build_model_and_opt(eff_bs):
     return m, opt, sched
 
 criterion = build_criterion()
+
+def _snap_img_b64(img: Image.Image) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+def _snap_feature_grid_b64(act: torch.Tensor, max_ch: int = 8) -> str | None:
+    if act.ndim != 4 or act.shape[0] < 1 or act.shape[1] < 1 or act.shape[2] < 1 or act.shape[3] < 1:
+        return None
+    sample = act[0].detach().cpu().float()
+    c_take = min(int(sample.shape[0]), max_ch)
+    tile, gap = 36, 3
+    canvas = Image.new("RGB", (c_take * tile + max(0, c_take - 1) * gap, tile), (15, 20, 30))
+    for i in range(c_take):
+        ch = sample[i].numpy()
+        c_min, c_max = float(ch.min()), float(ch.max())
+        norm = ((ch - c_min) / max(c_max - c_min, 1e-6) * 255.0).clip(0, 255).astype(np.uint8)
+        rgb = np.stack([np.clip(norm * 0.9, 0, 255), np.clip(norm * 0.72 + 24, 0, 255), np.clip(255 - norm * 0.35, 40, 255)], axis=-1).astype(np.uint8)
+        canvas.paste(Image.fromarray(rgb).resize((tile, tile), Image.Resampling.NEAREST), (i * (tile + gap), 0))
+    return _snap_img_b64(canvas)
+
+def _snap_heatmap_b64(inp: torch.Tensor, heat_2d: np.ndarray, mean: tuple[float, ...], std: tuple[float, ...], out_size: int = 160) -> str | None:
+    if inp.ndim != 4 or inp.shape[0] < 1 or inp.shape[1] < 1:
+        return None
+    x0 = inp[0].detach().cpu().float().clone()
+    if x0.shape[0] >= 3 and len(mean) >= 3 and len(std) >= 3:
+        m = torch.tensor(mean[:3], dtype=torch.float32).view(3, 1, 1)
+        s = torch.tensor(std[:3], dtype=torch.float32).view(3, 1, 1)
+        x0[:3] = x0[:3] * s + m
+    x0_rgb = x0[:3] if x0.shape[0] >= 3 else x0[:1].repeat(3, 1, 1)
+    rgb_np = (x0_rgb.permute(1, 2, 0).numpy().clip(0.0, 1.0) * 255.0).astype(np.float32)
+    h_img, w_img = rgb_np.shape[:2]
+    hm = heat_2d.astype(np.float32)
+    hm_norm = (hm - float(hm.min())) / max(float(hm.max()) - float(hm.min()), 1e-6)
+    hm_arr = np.asarray(Image.fromarray((hm_norm * 255.0).clip(0, 255).astype(np.uint8)).resize((w_img, h_img), Image.Resampling.BILINEAR), dtype=np.float32) / 255.0
+    heat_rgb = np.stack([np.clip(hm_arr * 255.0, 0, 255), np.clip((1.0 - np.abs(hm_arr - 0.5) * 2.0) * 220.0, 0, 255), np.clip((1.0 - hm_arr) * 180.0, 0, 255)], axis=-1)
+    alpha = (0.18 + 0.55 * hm_arr)[..., None]
+    blended = np.clip(rgb_np * (1.0 - alpha) + heat_rgb * alpha, 0, 255).astype(np.uint8)
+    return _snap_img_b64(Image.fromarray(blended).resize((out_size, out_size), Image.Resampling.BILINEAR))
+
+def _weight_l2_by_nid(m: nn.Module, nid_by_attr: dict[str, str]) -> dict[str, float]:
+    acc: dict[str, float] = {}
+    with torch.no_grad():
+        for pname, pt in m.named_parameters():
+            nid = nid_by_attr.get(pname.split(".")[0])
+            if nid:
+                d = pt.detach().float()
+                acc[nid] = acc.get(nid, 0.0) + float((d * d).sum().item())
+    return {k: round(math.sqrt(v), 6) for k, v in acc.items()}
+
+def _snap_health(finite: bool, grad_finite: bool, frozen: bool, zero_frac: float, gnorm: float | None) -> str:
+    if not finite or not grad_finite:
+        return "non_finite"
+    if frozen:
+        return "frozen"
+    if gnorm is not None:
+        if not math.isfinite(gnorm):
+            return "non_finite"
+        if gnorm > 1e3:
+            return "exploding"
+        if gnorm < 1e-7:
+            return "vanishing"
+    if zero_frac > 0.92:
+        return "dead"
+    return "healthy"
+
 global_step = 0
 best_val_loss = float("inf")
 bad_epochs = 0
@@ -328,10 +443,68 @@ while True:
             if optimizer:
                 optimizer.zero_grad()
 
+            ir_node_list = ir_meta.get("nodes") or []
+            topo_order = ir_meta.get("topo_order") or [n["id"] for n in ir_node_list]
+            attr_by_nid = {n["id"]: n["attr_name"] for n in ir_node_list}
+            nid_by_attr = {n["attr_name"]: n["id"] for n in ir_node_list}
+            frozen_by_nid = {n["id"]: bool(n.get("frozen", False)) for n in ir_node_list}
+            prev_w_norms = _weight_l2_by_nid(model, nid_by_attr) if ir_node_list else {}
+            snap_fwd: dict[str, dict] = {}
+            snap_bwd: dict[str, dict] = {}
+            snap_param_grads: dict[str, float] = {}
+            total_batches = max(1, math.ceil(len(order) / batch_size))
+            if topo_order:
+                emit({"type": "train_phase", "phase": "forward", "epoch": ep, "step": global_step, "topo_order": topo_order})
+
             for b_idx, start in enumerate(range(0, len(order), batch_size)):
                 if simulate_oom_left > 0:
                     simulate_oom_left -= 1
                     raise RuntimeError("CUDA out of memory. Tried to allocate 512.00 MiB (simulated OOM test)")
+
+                is_snap_batch = bool(ir_node_list) and (b_idx == total_batches - 1)
+                snap_hooks = []
+                if is_snap_batch:
+                    for n_meta in ir_node_list:
+                        nid = n_meta["id"]
+                        sub = getattr(model, n_meta["attr_name"], None)
+                        if sub is None:
+                            continue
+                        def _mk_f(_nid: str):
+                            def _fh(_m, _i, out):
+                                t = out[0] if isinstance(out, (tuple, list)) else out
+                                if not isinstance(t, torch.Tensor):
+                                    return
+                                det = t.detach().float()
+                                fin = bool(torch.isfinite(det).all().item())
+                                zf = float((det.abs() < 1e-6).float().mean().item()) if det.numel() else 0.0
+                                snap_fwd[_nid] = {
+                                    "out_shape": list(t.shape),
+                                    "mean": round(float(det.mean().item()), 6) if fin and det.numel() else 0.0,
+                                    "std": round(float(det.std().item()), 6) if fin and det.numel() > 1 else 0.0,
+                                    "min": round(float(det.min().item()), 6) if fin and det.numel() else 0.0,
+                                    "max": round(float(det.max().item()), 6) if fin and det.numel() else 0.0,
+                                    "l2_norm": round(float(torch.linalg.vector_norm(det).item()), 6) if fin and det.numel() else 0.0,
+                                    "zero_fraction": round(zf, 4),
+                                    "finite": fin,
+                                }
+                            return _fh
+                        def _mk_b(_nid: str):
+                            def _bh(_m, _gi, gout):
+                                g = gout[0] if isinstance(gout, (tuple, list)) and gout else gout
+                                if not isinstance(g, torch.Tensor):
+                                    return
+                                det = g.detach().float()
+                                fin = bool(torch.isfinite(det).all().item())
+                                snap_bwd[_nid] = {
+                                    "grad_shape": list(det.shape),
+                                    "grad_l2_norm": round(float(torch.linalg.vector_norm(det).item()), 6) if fin and det.numel() else 0.0,
+                                    "grad_mean": round(float(det.abs().mean().item()), 6) if fin and det.numel() else 0.0,
+                                    "grad_max": round(float(det.abs().max().item()), 6) if fin and det.numel() else 0.0,
+                                    "finite": fin,
+                                }
+                            return _bh
+                        snap_hooks.append(sub.register_forward_hook(_mk_f(nid)))
+                        snap_hooks.append(sub.register_full_backward_hook(_mk_b(nid)))
 
                 batch_ids = order[start : start + batch_size]
                 batch_recs = [train_items[int(i)] for i in batch_ids]
@@ -339,20 +512,37 @@ while True:
                 in_dict = {k: v.to(device) for k, v in in_dict.items()}
                 targets = targets.to(device)
 
-                out = model(**in_dict)
-                logits = out[0] if isinstance(out, (tuple, list)) else out
-                loss = criterion(logits, targets)
-                if not torch.isfinite(loss):
-                    raise RuntimeError(f"Non-finite loss detected at epoch {ep} step {global_step}")
+                try:
+                    out = model(**in_dict)
+                    logits = out[0] if isinstance(out, (tuple, list)) else out
+                    loss = criterion(logits, targets)
+                    if not torch.isfinite(loss):
+                        raise RuntimeError(f"Non-finite loss detected at epoch {ep} step {global_step}")
 
-                scaled = loss / grad_accum
-                if optimizer:
-                    scaled.backward()
-                    if ((b_idx + 1) % grad_accum == 0) or (start + batch_size >= len(order)):
-                        optimizer.step()
-                        optimizer.zero_grad()
-                        if scheduler:
-                            scheduler.step()
+                    scaled = loss / grad_accum
+                    if optimizer:
+                        if is_snap_batch and topo_order:
+                            emit({"type": "train_phase", "phase": "backward", "epoch": ep, "step": global_step, "topo_order": topo_order})
+                        scaled.backward()
+                        if is_snap_batch:
+                            pg_acc: dict[str, float] = {}
+                            for pname, pt in model.named_parameters():
+                                if pt.grad is None:
+                                    continue
+                                nid = nid_by_attr.get(pname.split(".")[0])
+                                if nid:
+                                    gdet = pt.grad.detach().float()
+                                    if torch.isfinite(gdet).all():
+                                        pg_acc[nid] = pg_acc.get(nid, 0.0) + float((gdet * gdet).sum().item())
+                            snap_param_grads = {k: round(math.sqrt(v), 6) for k, v in pg_acc.items()}
+                        if ((b_idx + 1) % grad_accum == 0) or (start + batch_size >= len(order)):
+                            optimizer.step()
+                            optimizer.zero_grad()
+                            if scheduler:
+                                scheduler.step()
+                finally:
+                    for _h in snap_hooks:
+                        _h.remove()
 
                 ep_loss += float(loss.detach().cpu().item())
                 ep_batches += 1
@@ -364,6 +554,8 @@ while True:
             cur_lr = float(optimizer.param_groups[0]["lr"]) if optimizer else lr
 
             # Validation pass
+            if topo_order:
+                emit({"type": "train_phase", "phase": "val_forward", "epoch": ep, "step": global_step, "topo_order": topo_order})
             model.eval()
             val_loss_sum = 0.0
             val_batches = 0
@@ -380,8 +572,9 @@ while True:
                     vloss = criterion(logits, targets)
                     val_loss_sum += float(vloss.detach().cpu().item())
                     val_batches += 1
-                    ep_logits.extend(logits.detach().cpu().tolist())
-                    ep_targets.extend(targets.detach().cpu().tolist())
+                    if len(ep_logits) < (64 if (is_seg or is_det) else 50000):
+                        ep_logits.extend(logits.detach().cpu().tolist())
+                        ep_targets.extend(targets.detach().cpu().tolist())
 
             val_loss = val_loss_sum / max(val_batches, 1)
             if is_reg:
@@ -389,6 +582,20 @@ while True:
                 t_arr = np.asarray(ep_targets, dtype=np.float64).reshape(-1)
                 val_primary = math.sqrt(float(np.mean((p_arr - t_arr) ** 2))) if len(t_arr) else 0.0
                 metric_name = "rmse"
+            elif is_seg:
+                l_arr = np.asarray(ep_logits, dtype=np.float32)
+                t_arr = np.asarray(ep_targets, dtype=np.int64)
+                p_mask = np.argmax(l_arr, axis=1)
+                if p_mask.shape != t_arr.shape:
+                    ys_i = np.linspace(0, max(t_arr.shape[1] - 1, 0), p_mask.shape[1]).astype(np.int64)
+                    xs_i = np.linspace(0, max(t_arr.shape[2] - 1, 0), p_mask.shape[2]).astype(np.int64)
+                    t_arr = t_arr[:, ys_i][:, :, xs_i]
+                t_arr = np.clip(t_arr, 0, max(l_arr.shape[1] - 1, 0))
+                val_primary = float(np.mean(p_mask == t_arr)) if t_arr.size else 0.0
+                metric_name = "pixel_acc"
+            elif is_det:
+                val_primary = float(max(0.0, 1.0 - min(val_loss, 1.0)))
+                metric_name = "det_score"
             else:
                 p_idx = np.argmax(np.asarray(ep_logits, dtype=np.float64), axis=1)
                 t_idx = np.asarray(ep_targets, dtype=np.int64)
@@ -408,6 +615,146 @@ while True:
                 "throughput": round(throughput, 2),
                 "eta_sec": eta_sec,
             })
+
+            # Emit per-epoch live propagation snapshot (feature maps, Grad-CAM, weight deltas & grad norms)
+            if ir_node_list:
+                cur_w_norms = _weight_l2_by_nid(model, nid_by_attr)
+                ref_pool = val_items if val_items else train_items
+                snap_grids = {}
+                snap_gradcam = None
+                snap_gradcam_nid = None
+                snap_saliency = None
+                ref_rec = ref_pool[0] if ref_pool else None
+                snap_logits = None
+                if ref_rec is not None:
+                    vis_hooks = []
+                    vis_conv = []
+                    try:
+                        model.train()
+                        model.zero_grad(set_to_none=True)
+                        v_in, v_tgt = collate_manifest_batch([ref_rec], prep_cfg)
+                        v_in = {k: (v.to(device).detach().clone().requires_grad_(True) if v.is_floating_point() else v.to(device)) for k, v in v_in.items()}
+                        v_tgt = v_tgt.to(device)
+                        for n_meta in ir_node_list:
+                            nid, cid_val = n_meta["id"], n_meta["catalog_id"]
+                            sub = getattr(model, n_meta["attr_name"], None)
+                            if sub is None or cid_val.startswith("input_"):
+                                continue
+                            def _mk_vf(_nid: str):
+                                def _vfh(_m, _i, out):
+                                    t = out[0] if isinstance(out, (tuple, list)) else out
+                                    if isinstance(t, torch.Tensor) and t.ndim == 4:
+                                        if len(snap_grids) < 10:
+                                            g64 = _snap_feature_grid_b64(t)
+                                            if g64:
+                                                snap_grids[_nid] = g64
+                                        if t.requires_grad:
+                                            det = t.detach().float()
+                                            t.retain_grad()
+                                            def _sg(g, __nid=_nid, __act=det):
+                                                vis_conv.append((__nid, __act, g.detach().float()))
+                                            t.register_hook(_sg)
+                                return _vfh
+                            vis_hooks.append(sub.register_forward_hook(_mk_vf(nid)))
+                        v_out = model(**v_in)
+                        v_logits = v_out[0] if isinstance(v_out, (tuple, list)) else v_out
+                        snap_logits = v_logits.detach().cpu()
+                        v_loss = criterion(v_logits, v_tgt)
+                        v_loss.backward()
+                        first_in = next(iter(v_in.values()), None)
+                        if first_in is not None and first_in.ndim == 4:
+                            mean_t = getattr(prep_cfg, "mean", (0.485, 0.456, 0.406))
+                            std_t = getattr(prep_cfg, "std", (0.229, 0.224, 0.225))
+                            if first_in.grad is not None:
+                                snap_saliency = _snap_heatmap_b64(first_in.cpu(), first_in.grad[0].detach().abs().sum(dim=0).cpu().numpy(), mean_t, std_t)
+                            if vis_conv:
+                                gnid, gact, ggrad = vis_conv[-1]
+                                w = ggrad[0].mean(dim=(1, 2), keepdim=True)
+                                cam = torch.relu((w * gact[0].cpu()).sum(dim=0)).numpy()
+                                snap_gradcam = _snap_heatmap_b64(first_in.cpu(), cam, mean_t, std_t)
+                                snap_gradcam_nid = gnid
+                        model.zero_grad(set_to_none=True)
+                    except Exception:
+                        pass
+                    finally:
+                        for _vh in vis_hooks:
+                            _vh.remove()
+                        model.eval()
+
+                snap_layers = []
+                counts_h = {"healthy": 0, "vanishing": 0, "exploding": 0, "dead": 0, "non_finite": 0, "frozen": 0}
+                for order_i, n_meta in enumerate(ir_node_list):
+                    nid = n_meta["id"]
+                    f = snap_fwd.get(nid, {"out_shape": [], "mean": 0.0, "std": 0.0, "min": 0.0, "max": 0.0, "l2_norm": 0.0, "zero_fraction": 0.0, "finite": True})
+                    b = snap_bwd.get(nid, {"grad_shape": [], "grad_l2_norm": None, "grad_mean": None, "grad_max": None, "finite": True})
+                    frozen = frozen_by_nid.get(nid, False)
+                    p_gnorm = snap_param_grads.get(nid)
+                    eff_gnorm = b.get("grad_l2_norm") if b.get("grad_l2_norm") is not None else p_gnorm
+                    health = _snap_health(bool(f.get("finite", True)), bool(b.get("finite", True)), frozen, float(f.get("zero_fraction", 0.0)), eff_gnorm)
+                    counts_h[health] = counts_h.get(health, 0) + 1
+                    w_now = cur_w_norms.get(nid)
+                    w_prev = prev_w_norms.get(nid)
+                    w_delta = round(abs(w_now - w_prev), 6) if (w_now is not None and w_prev is not None) else None
+                    snap_layers.append({
+                        "node_id": nid,
+                        "label": n_meta["label"],
+                        "catalog_id": n_meta["catalog_id"],
+                        "attr_name": n_meta["attr_name"],
+                        "forward": {
+                            "out_shape": f.get("out_shape") or [],
+                            "mean": f.get("mean", 0.0),
+                            "std": f.get("std", 0.0),
+                            "min": f.get("min", 0.0),
+                            "max": f.get("max", 0.0),
+                            "l2_norm": f.get("l2_norm", 0.0),
+                            "zero_fraction": f.get("zero_fraction", 0.0),
+                            "finite": bool(f.get("finite", True)),
+                        },
+                        "backward": {
+                            "grad_shape": b.get("grad_shape") or [],
+                            "grad_l2_norm": b.get("grad_l2_norm"),
+                            "grad_mean": b.get("grad_mean"),
+                            "grad_max": b.get("grad_max"),
+                            "param_grad_norm": p_gnorm,
+                            "finite": bool(b.get("finite", True)),
+                        },
+                        "weight_l2": w_now,
+                        "weight_delta": w_delta,
+                        "health": health,
+                        "feature_grid_b64": snap_grids.get(nid),
+                    })
+                pred_summary = {"task": prep_cfg.task}
+                if snap_logits is not None:
+                    if "regression" in prep_cfg.task:
+                        pred_summary["predicted_value"] = round(float(snap_logits.reshape(-1)[0].item()), 5)
+                    elif snap_logits.ndim == 2:
+                        probs = torch.softmax(snap_logits[0].float(), dim=0).tolist()
+                        best_i = int(max(range(len(probs)), key=lambda i: probs[i]))
+                        cnames = getattr(prep_cfg, "class_names", ())
+                        pred_summary["predicted_class"] = cnames[best_i] if best_i < len(cnames) else f"class_{best_i}"
+                        pred_summary["confidence"] = round(float(probs[best_i]), 4)
+                    else:
+                        pred_summary["output_shape"] = list(snap_logits.shape)
+                prop_payload = {
+                    "task": prep_cfg.task,
+                    "live_training": True,
+                    "epoch": ep,
+                    "step": global_step,
+                    "loss_value": round(train_loss, 6),
+                    "used_real_sample": bool(ref_rec),
+                    "sample_label": ref_rec.get("label") if ref_rec else None,
+                    "sample_rel_path": ref_rec.get("rel_path") if ref_rec else None,
+                    "loaded_pretrained_tensors": len(cur_w_norms),
+                    "topo_order": topo_order,
+                    "health_summary": counts_h,
+                    "prediction": pred_summary,
+                    "saliency_overlay_b64": snap_saliency,
+                    "gradcam_overlay_b64": snap_gradcam,
+                    "gradcam_node_id": snap_gradcam_nid,
+                    "nodes": snap_layers,
+                }
+                (artifact_dir / "latest_propagation.json").write_text(json.dumps(prop_payload), encoding="utf-8")
+                emit({"type": "prop_snapshot", "epoch": ep, "step": global_step, "report": prop_payload})
 
             if val_loss <= best_val_loss:
                 best_val_loss = val_loss
@@ -523,6 +870,7 @@ class RunManager:
         self._lock = threading.Lock()
         self._active_procs: dict[str, tuple[subprocess.Popen[str], int | None]] = {}
         self._subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]] = {}
+        self._latest_prop: dict[str, dict[str, Any]] = {}
 
     def subscribe(self, run_id: str, loop: asyncio.AbstractEventLoop) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=256)
@@ -618,6 +966,22 @@ class RunManager:
         (artifact_dir / "preprocess.py").write_text(preprocess_code, encoding="utf-8")
         (artifact_dir / "run_config.json").write_text(json.dumps(run_cfg_payload, indent=2), encoding="utf-8")
         (artifact_dir / "manifest_snapshot.json").write_text(json.dumps(ds["manifest"]), encoding="utf-8")
+        (artifact_dir / "ir_nodes.json").write_text(
+            json.dumps({
+                "nodes": [
+                    {
+                        "id": n["id"],
+                        "attr_name": n["attr_name"],
+                        "catalog_id": n["catalog_id"],
+                        "label": n.get("label") or n["catalog_id"],
+                        "frozen": bool(n.get("frozen", False)),
+                    }
+                    for n in emitted["ir"]["nodes"]
+                ],
+                "topo_order": [n["id"] for n in emitted["ir"]["nodes"]],
+            }),
+            encoding="utf-8",
+        )
 
         imp = proj.get("import_provenance") or {}
         ckpt_path = config.get("checkpoint_path") or imp.get("checkpoint_path")
@@ -717,6 +1081,9 @@ class RunManager:
                 logs.append(ev["message"])
             elif ev_type == "log":
                 logs.append(ev["message"])
+            elif ev_type == "prop_snapshot":
+                with self._lock:
+                    self._latest_prop[run_id] = ev.get("report", {})
             elif ev_type == "failed":
                 failed_msg = ev.get("error", "Training worker failed")
             elif ev_type == "finished":
@@ -758,6 +1125,10 @@ class RunManager:
             val_items = ds["manifest"]["splits"]["val"] or ds["manifest"]["splits"]["train"][:max(1, len(ds["manifest"]["splits"]["train"]) // 4)]
             if "regression" in ds["task"]:
                 eval_report = evaluate_regression(vp["logits"], vp["targets"], val_items)
+            elif ds["task"] == "semantic_segmentation":
+                eval_report = evaluate_segmentation(vp["logits"], vp["targets"], ds["profile"]["classes"]["names"], val_items)
+            elif ds["task"] == "object_detection":
+                eval_report = evaluate_detection(vp["logits"], vp["targets"], ds["profile"]["classes"]["names"], val_items)
             else:
                 eval_report = evaluate_classification(vp["logits"], vp["targets"], ds["profile"]["classes"]["names"], val_items)
 
@@ -798,6 +1169,19 @@ class RunManager:
             eval_report=eval_report,
         )
         self._publish(run_id, {"type": "status", "status": "completed", "run_id": run_id, "eval_report": eval_report})
+
+    def get_run_propagation(self, run_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            cached = self._latest_prop.get(run_id)
+        if cached:
+            return cached
+        run = self.db.get_run(run_id)
+        if not run:
+            return None
+        p = Path(run["artifact_dir"]) / "latest_propagation.json"
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+        return None
 
     def cancel_run(self, run_id: str) -> dict[str, Any]:
         run = self.db.get_run(run_id)
@@ -840,6 +1224,10 @@ class RunManager:
         test_items = ds["manifest"]["splits"]["test"]
         if "regression" in ds["task"]:
             test_eval = evaluate_regression(res["logits"], res["targets"], test_items)
+        elif ds["task"] == "semantic_segmentation":
+            test_eval = evaluate_segmentation(res["logits"], res["targets"], ds["profile"]["classes"]["names"], test_items)
+        elif ds["task"] == "object_detection":
+            test_eval = evaluate_detection(res["logits"], res["targets"], ds["profile"]["classes"]["names"], test_items)
         else:
             test_eval = evaluate_classification(res["logits"], res["targets"], ds["profile"]["classes"]["names"], test_items)
 

@@ -1052,25 +1052,125 @@ def encode_tabular_row(values: list[float], config: PreprocessConfig = Preproces
     return torch.tensor(out, dtype=torch.float32)
 
 
+def encode_timeseries_seq(seq: list[list[float]], config: PreprocessConfig = PreprocessConfig()) -> torch.Tensor:
+    """Encode fixed [T, D] time-series window using training-split standardization."""
+    t_len = INPUT_SPECS[0][1][1] if len(INPUT_SPECS[0][1]) >= 2 else max(len(seq), 1)
+    d_dim = INPUT_SPECS[0][1][2] if len(INPUT_SPECS[0][1]) >= 3 else (len(seq[0]) if seq else 1)
+    rows = []
+    for t in range(t_len):
+        raw_row = seq[t] if t < len(seq) else (seq[-1] if seq else [0.0] * d_dim)
+        row_out = []
+        for j in range(d_dim):
+            val = float(raw_row[j]) if j < len(raw_row) else 0.0
+            m = config.feature_means[j] if j < len(config.feature_means) else 0.0
+            s = config.feature_stds[j] if j < len(config.feature_stds) else 1.0
+            row_out.append((val - m) / (s if abs(s) > 1e-8 else 1.0))
+        rows.append(row_out)
+    return torch.tensor(rows, dtype=torch.float32)
+
+
+def load_audio_tensor(source: str | Path | None, config: PreprocessConfig = PreprocessConfig()) -> torch.Tensor:
+    """Decode WAV PCM audio file into normalized [1, L] float32 waveform tensor."""
+    import wave as _wave
+
+    target_len = INPUT_SPECS[0][1][2] if len(INPUT_SPECS[0][1]) >= 3 else max(config.max_length, 1024)
+    if source and Path(source).exists() and Path(source).suffix.lower() == ".wav":
+        with _wave.open(str(source), "rb") as wf:
+            frames = wf.readframes(min(wf.getnframes(), target_len * 2))
+            sampwidth = wf.getsampwidth()
+            nch = max(wf.getnchannels(), 1)
+        if sampwidth == 2 and frames:
+            arr = torch.frombuffer(bytearray(frames), dtype=torch.int16).float() / 32768.0
+            if nch > 1:
+                arr = arr.view(-1, nch).mean(dim=1)
+        else:
+            arr = torch.zeros(target_len, dtype=torch.float32)
+    else:
+        arr = torch.zeros(target_len, dtype=torch.float32)
+    if arr.numel() >= target_len:
+        arr = arr[:target_len]
+    else:
+        arr = torch.cat([arr, torch.zeros(target_len - arr.numel(), dtype=torch.float32)])
+    return arr.unsqueeze(0)
+
+
+def load_mask_tensor(item: dict, config: PreprocessConfig = PreprocessConfig()) -> torch.Tensor:
+    """Load integer segmentation mask PNG/polygons matching target_size [H, W]."""
+    from PIL import Image, ImageDraw
+
+    h = config.target_size[0] if len(config.target_size) >= 2 else INPUT_SPECS[0][1][2]
+    w = config.target_size[1] if len(config.target_size) >= 2 else INPUT_SPECS[0][1][3]
+    mp = item.get("mask_path")
+    if mp and Path(mp).exists():
+        with Image.open(mp) as m_im:
+            gray = m_im.convert("L").resize((w, h), Image.Resampling.NEAREST)
+            arr = torch.frombuffer(bytearray(gray.tobytes()), dtype=torch.uint8).reshape(h, w).long()
+            if arr.max().item() > config.num_classes and set(arr.unique().tolist()).issubset({{0, 255}}):
+                arr = (arr > 0).long()
+            return arr.clamp(0, max(config.num_classes - 1, 0))
+    mask = Image.new("L", (w, h), 0)
+    draw = ImageDraw.Draw(mask)
+    orig_w = float(item.get("width") or w)
+    orig_h = float(item.get("height") or h)
+    for poly_rec in item.get("polygons") or []:
+        cid = max(1, min(int(poly_rec.get("class_idx", 1)), max(config.num_classes - 1, 1)))
+        if "norm_polygon" in poly_rec:
+            pts = poly_rec["norm_polygon"]
+            coords = [(pts[i] * w, pts[i + 1] * h) for i in range(0, len(pts) - 1, 2)]
+            if len(coords) >= 3:
+                draw.polygon(coords, fill=cid)
+        else:
+            for seg in poly_rec.get("polygons") or []:
+                if isinstance(seg, list) and len(seg) >= 6:
+                    coords = [(seg[i] * w / max(orig_w, 1.0), seg[i + 1] * h / max(orig_h, 1.0)) for i in range(0, len(seg) - 1, 2)]
+                    if len(coords) >= 3:
+                        draw.polygon(coords, fill=cid)
+    return torch.frombuffer(bytearray(mask.tobytes()), dtype=torch.uint8).reshape(h, w).long()
+
+
 def encode_manifest_item(item: dict, config: PreprocessConfig = PreprocessConfig()) -> torch.Tensor:
     """Convert one dataset manifest item into a single sample tensor."""
-    if config.modality == "image":
+    if config.modality in ("image", "multimodal") and (item.get("abs_path") or item.get("bytes")):
         src = item.get("abs_path") or item.get("bytes") or item.get("rel_path")
         return load_image_tensor(src, config)
+    if config.modality == "audio":
+        return load_audio_tensor(item.get("abs_path"), config)
+    if config.task.startswith("time_series") and item.get("sequence"):
+        return encode_timeseries_seq(item["sequence"], config)
     if config.modality == "text":
         return encode_text_ids(str(item.get("text", "")), config)
     return encode_tabular_row(list(item.get("features", [])), config)
 
 
 def collate_manifest_batch(items: list[dict], config: PreprocessConfig = PreprocessConfig()) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
-    """Collate dataset manifest records into model keyword inputs and targets."""
+    """Collate dataset manifest records into model keyword inputs and targets across all tasks."""
     in_name = INPUT_SPECS[0][0]
-    xs = torch.stack([encode_manifest_item(it, config) for it in items], dim=0)
-    if "regression" in config.task:
+    if len(INPUT_SPECS[0][1]) == 2 and config.modality == "multimodal" and items and items[0].get("features") is not None:
+        xs = torch.stack([encode_tabular_row(list(it.get("features", [])), config) for it in items], dim=0)
+    else:
+        xs = torch.stack([encode_manifest_item(it, config) for it in items], dim=0)
+    feed = {{in_name: xs}}
+    if len(INPUT_SPECS) > 1:
+        for extra_name, extra_shape, extra_dtype in INPUT_SPECS[1:]:
+            if len(extra_shape) == 2 and extra_dtype == "int64":
+                feed[extra_name] = torch.stack([encode_text_ids(str(it.get("text", "")), config) for it in items], dim=0)
+            elif len(extra_shape) == 2:
+                feed[extra_name] = torch.stack([encode_tabular_row(list(it.get("features", [])), config) for it in items], dim=0)
+    if config.task == "semantic_segmentation":
+        ys = torch.stack([load_mask_tensor(it, config) for it in items], dim=0)
+    elif config.task == "object_detection":
+        max_b = 8
+        box_tensors = []
+        for it in items:
+            raw_b = list(it.get("boxes") or [])[:max_b]
+            padded = raw_b + [[0.0, 0.0, 0.0, 0.0, 0.0]] * (max_b - len(raw_b))
+            box_tensors.append(torch.tensor(padded, dtype=torch.float32))
+        ys = torch.stack(box_tensors, dim=0)
+    elif "regression" in config.task:
         ys = torch.tensor([[float(it.get("label_idx", it.get("label", 0.0)))] for it in items], dtype=torch.float32)
     else:
         ys = torch.tensor([int(it.get("label_idx", 0)) for it in items], dtype=torch.int64)
-    return {{in_name: xs}}, ys
+    return feed, ys
 
 
 def make_synthetic_batch(

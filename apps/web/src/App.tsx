@@ -22,6 +22,7 @@ import {
   type L3ValidationReport,
   type ProjectRecord,
   type ProjectSummary,
+  type PropagationProbeReport,
   type RunConfig,
   type RunRecord,
   type TemplateSummary,
@@ -43,10 +44,11 @@ import { DagCanvas2D } from "./components/DagCanvas2D";
 import { ThreeArchViewport } from "./components/ThreeArchViewport";
 import { LeftSidebar, type RailTab } from "./components/LeftSidebar";
 import { InspectorPanel, type RightPanelTab } from "./components/InspectorPanel";
-import { BottomDrawer } from "./components/BottomDrawer";
+import { BottomDrawer, type BottomDrawerTab } from "./components/BottomDrawer";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { BaselinesModal } from "./components/BaselinesModal";
 import { PretrainedImportModal } from "./components/PretrainedImportModal";
+import { DatasetPreviewModal } from "./components/DatasetPreviewModal";
 import {
   AlertCircle,
   Blocks,
@@ -112,6 +114,74 @@ export const App: React.FC = () => {
   const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "idle">("idle");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [bottomTab, setBottomTab] = useState<BottomDrawerTab>("validation");
+  const [leftWidth, setLeftWidth] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("layerlab_layout_v1") || "{}");
+      return typeof saved.leftWidth === "number" ? Math.min(560, Math.max(210, saved.leftWidth)) : 275;
+    } catch {
+      return 275;
+    }
+  });
+  const [rightWidth, setRightWidth] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("layerlab_layout_v1") || "{}");
+      return typeof saved.rightWidth === "number" ? Math.min(640, Math.max(240, saved.rightWidth)) : 325;
+    } catch {
+      return 325;
+    }
+  });
+  const [bottomHeight, setBottomHeight] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem("layerlab_layout_v1") || "{}");
+      return typeof saved.bottomHeight === "number" ? Math.min(900, Math.max(140, saved.bottomHeight)) : 245;
+    } catch {
+      return 245;
+    }
+  });
+  const [bottomExpanded, setBottomExpanded] = useState(false);
+  const [draggingPane, setDraggingPane] = useState<"left" | "right" | "bottom" | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("layerlab_layout_v1", JSON.stringify({ leftWidth, rightWidth, bottomHeight }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [leftWidth, rightWidth, bottomHeight]);
+
+  const startPaneResize = useCallback(
+    (pane: "left" | "right" | "bottom") => (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const initLeft = leftWidth;
+      const initRight = rightWidth;
+      const initBottom = bottomExpanded ? Math.round(window.innerHeight * 0.72) : bottomHeight;
+      if (pane === "bottom" && bottomExpanded) setBottomExpanded(false);
+      setDraggingPane(pane);
+      document.body.style.userSelect = "none";
+      const onMove = (ev: PointerEvent) => {
+        if (pane === "left") {
+          setLeftWidth(Math.min(560, Math.max(210, Math.round(initLeft + (ev.clientX - startX)))));
+        } else if (pane === "right") {
+          setRightWidth(Math.min(640, Math.max(240, Math.round(initRight - (ev.clientX - startX)))));
+        } else {
+          const maxB = Math.max(260, Math.round(window.innerHeight * 0.85));
+          setBottomHeight(Math.min(maxB, Math.max(140, Math.round(initBottom - (ev.clientY - startY)))));
+        }
+      };
+      const onUp = () => {
+        setDraggingPane(null);
+        document.body.style.userSelect = "";
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [leftWidth, rightWidth, bottomHeight, bottomExpanded]
+  );
 
   const [datasets, setDatasets] = useState<DatasetRecord[]>([]);
   const [datasetLoading, setDatasetLoading] = useState(false);
@@ -127,6 +197,105 @@ export const App: React.FC = () => {
   const [baselinesLoading, setBaselinesLoading] = useState(false);
   const [baselines, setBaselines] = useState<BaselineCandidate[]>([]);
   const [importOpen, setImportOpen] = useState(false);
+  const [previewDataset, setPreviewDataset] = useState<DatasetRecord | null>(null);
+  const [propReport, setPropReport] = useState<PropagationProbeReport | null>(null);
+  const [propLoading, setPropLoading] = useState(false);
+  const [propError, setPropError] = useState<string | null>(null);
+  const [propSplit, setPropSplit] = useState<"train" | "val" | "test">("val");
+  const [propSampleIdx, setPropSampleIdx] = useState(0);
+  const [propPhase, setPropPhase] = useState<"idle" | "forward" | "backward">("idle");
+  const [propActiveNodeId, setPropActiveNodeId] = useState<string | null>(null);
+  const [liveFlowOnTrain, setLiveFlowOnTrain] = useState(true);
+  const liveFlowOnTrainRef = useRef(liveFlowOnTrain);
+  liveFlowOnTrainRef.current = liveFlowOnTrain;
+  const propTimerRef = useRef<number | null>(null);
+
+  const stopPropAnimation = useCallback(() => {
+    if (propTimerRef.current !== null) {
+      window.clearInterval(propTimerRef.current);
+      propTimerRef.current = null;
+    }
+    setPropPhase("idle");
+    setPropActiveNodeId(null);
+  }, []);
+
+  useEffect(() => () => stopPropAnimation(), [stopPropAnimation]);
+
+  const playPropAnimation = useCallback(
+    (mode: "forward" | "backward" | "cycle", overrideOrder?: string[]) => {
+      stopPropAnimation();
+      const order = overrideOrder ?? propReport?.topo_order ?? evalResult?.topo_order ?? graph.nodes.map((n) => n.id);
+      if (order.length === 0) return;
+      const steps: Array<{ phase: "forward" | "backward"; nid: string }> = [];
+      if (mode === "forward" || mode === "cycle") {
+        order.forEach((nid) => steps.push({ phase: "forward", nid }));
+      }
+      if (mode === "backward" || mode === "cycle") {
+        [...order].reverse().forEach((nid) => steps.push({ phase: "backward", nid }));
+      }
+      let cursor = 0;
+      setPropPhase(steps[0].phase);
+      setPropActiveNodeId(steps[0].nid);
+      const stepMs = Math.max(85, Math.min(240, Math.round(2400 / Math.max(steps.length, 1))));
+      propTimerRef.current = window.setInterval(() => {
+        cursor += 1;
+        if (cursor >= steps.length) {
+          stopPropAnimation();
+          return;
+        }
+        setPropPhase(steps[cursor].phase);
+        setPropActiveNodeId(steps[cursor].nid);
+      }, stepMs);
+    },
+    [evalResult?.topo_order, graph.nodes, propReport?.topo_order, stopPropAnimation]
+  );
+
+  const handleRunPropProbe = useCallback(async () => {
+    setPropLoading(true);
+    setPropError(null);
+    stopPropAnimation();
+    try {
+      const rep = await api.probePropagation({
+        graph,
+        task_card: activeProject?.task_card ?? null,
+        project_id: activeProject?.id,
+        dataset_id: activeProject?.dataset_id ?? undefined,
+        split: propSplit,
+        sample_index: propSampleIdx,
+        batch_size: 2,
+      });
+      setPropReport(rep);
+      setBottomTab("propflow");
+      playPropAnimation("cycle", rep.topo_order);
+    } catch (err) {
+      setPropError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPropLoading(false);
+    }
+  }, [activeProject?.dataset_id, activeProject?.id, activeProject?.task_card, graph, playPropAnimation, propSampleIdx, propSplit, stopPropAnimation]);
+
+  const propNodeHealth = useMemo(() => {
+    const map: Record<string, string> = {};
+    if (propReport) {
+      for (const n of propReport.nodes) map[n.node_id] = n.health;
+    }
+    return map;
+  }, [propReport]);
+
+  const propNodeHealthInfo = useMemo(() => {
+    const map: Record<string, { health: string; grad_norm?: number | null; act_l2?: number; weight_delta?: number | null }> = {};
+    if (propReport) {
+      for (const n of propReport.nodes) {
+        map[n.node_id] = {
+          health: n.health,
+          grad_norm: n.backward.param_grad_norm ?? n.backward.grad_l2_norm,
+          act_l2: n.forward.l2_norm,
+          weight_delta: n.weight_delta,
+        };
+      }
+    }
+    return map;
+  }, [propReport]);
   const [loraConfig, setLoraConfig] = useState<LoRAConfig>({
     enabled: false,
     rank: 8,
@@ -567,15 +736,38 @@ export const App: React.FC = () => {
 
         const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
         const ws = new WebSocket(`${proto}//${window.location.host}/ws/runs/${created.id}`);
-        ws.onmessage = () => {
+        ws.onmessage = (msg) => {
           void refreshProjectRuns(activeProject.id);
+          if (!liveFlowOnTrainRef.current) return;
+          try {
+            const ev = JSON.parse(String(msg.data)) as {
+              type?: string;
+              phase?: string;
+              topo_order?: string[];
+              report?: PropagationProbeReport;
+            };
+            if (ev.type === "train_phase") {
+              playPropAnimation(ev.phase === "backward" ? "backward" : "forward", ev.topo_order);
+            } else if (ev.type === "prop_snapshot" && ev.report) {
+              setPropReport(ev.report);
+            }
+          } catch {
+            // Ignore non-JSON heartbeat frames
+          }
         };
         const poller = window.setInterval(async () => {
           const cur = await api.getRun(created.id);
           await refreshProjectRuns(activeProject.id);
+          if (liveFlowOnTrainRef.current) {
+            api.getRunPropagation(created.id).then((rep) => setPropReport(rep)).catch(() => undefined);
+          }
           if (cur.status !== "running" && cur.status !== "queued") {
             window.clearInterval(poller);
             ws.close();
+            if (liveFlowOnTrainRef.current) {
+              api.getRunPropagation(created.id).then((rep) => setPropReport(rep)).catch(() => undefined);
+              stopPropAnimation();
+            }
           }
         }, 700);
       } catch (err) {
@@ -780,6 +972,38 @@ export const App: React.FC = () => {
     },
     [graph, commitGraphChange]
   );
+
+  const handleAutoStructure = useCallback(async () => {
+    if (graph.nodes.length >= 10) {
+      try {
+        const structured = await api.autoLayoutGraph(graph, graph.nodes.length > 36, 6);
+        commitGraphChange("Structure stages & auto-layout", structured, false);
+        return;
+      } catch {
+        // Fallback to local layout if server unreachable
+      }
+    }
+    commitGraphChange("Auto-layout", computeAutoLayout(graph), false);
+  }, [graph, commitGraphChange]);
+
+  const handleToggleAllFrames = useCallback(async () => {
+    if (graph.frames.length === 0) {
+      try {
+        const structured = await api.autoLayoutGraph(graph, true, 6);
+        commitGraphChange("Group & fold backbone stages", structured, false);
+        return;
+      } catch {
+        return;
+      }
+    }
+    const anyCollapsed = graph.frames.some((f) => f.collapsed);
+    const nextFrames = graph.frames.map((f) => {
+      if (anyCollapsed) return { ...f, collapsed: false };
+      const isTrunk = f.title !== "Stem / Input" && f.title !== "Classifier / Head" && f.node_ids.length >= 2;
+      return { ...f, collapsed: isTrunk };
+    });
+    commitGraphChange(anyCollapsed ? "Expand all stages" : "Fold stages", { ...graph, frames: nextFrames }, false);
+  }, [graph, commitGraphChange]);
 
   const handleToggleFreeze = useCallback(
     (nodeId: string) => {
@@ -1009,7 +1233,16 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main Studio Body */}
-      <div className="workspace-body">
+      <div
+        className="workspace-body"
+        style={
+          {
+            "--left-w": `${leftWidth}px`,
+            "--right-w": `${rightWidth}px`,
+            "--bottom-h": `${bottomHeight}px`,
+          } as React.CSSProperties
+        }
+      >
         <nav className="icon-rail" aria-label="Primary Studio Navigation">
           <button className={`rail-btn ${leftOpen && railTab === "catalog" ? "active" : ""}`} onClick={() => handleRailClick("catalog")} title="Layer Catalog (/)">
             <Blocks size={18} />
@@ -1026,6 +1259,7 @@ export const App: React.FC = () => {
         </nav>
 
         {leftOpen && (
+        <>
           <LeftSidebar
             activeTab={railTab}
             catalog={catalog}
@@ -1055,6 +1289,8 @@ export const App: React.FC = () => {
                   setGraph(res.project.graph);
                   await refreshProjectRuns(res.project.id);
                 }
+              } catch (err) {
+                window.alert(`Sample dataset failed: ${err instanceof Error ? err.message : String(err)}`);
               } finally {
                 setDatasetLoading(false);
               }
@@ -1067,6 +1303,13 @@ export const App: React.FC = () => {
                 fd.append("target_image_size", String(opts.targetSize));
                 fd.append("max_seq_len", String(opts.maxSeq));
                 fd.append("split_strategy", opts.strategy);
+                fd.append("split_ratios", JSON.stringify(opts.splitRatios));
+                if (opts.overrideModality) fd.append("override_modality", opts.overrideModality);
+                if (opts.overrideTask) fd.append("override_task", opts.overrideTask);
+                if (opts.labelColumn) fd.append("label_column", opts.labelColumn);
+                if (opts.groupColumn) fd.append("group_column", opts.groupColumn);
+                if (opts.windowSize) fd.append("window_size", String(opts.windowSize));
+                if (opts.windowStride) fd.append("window_stride", String(opts.windowStride));
                 Array.from(files).forEach((f) => fd.append("files", f, (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name));
                 const ds = await api.uploadDataset(fd);
                 setDatasets(await api.listDatasets());
@@ -1091,6 +1334,13 @@ export const App: React.FC = () => {
                   target_image_size: opts.targetSize,
                   max_seq_len: opts.maxSeq,
                   split_strategy: opts.strategy,
+                  split_ratios: opts.splitRatios,
+                  override_modality: opts.overrideModality,
+                  override_task: opts.overrideTask,
+                  label_column: opts.labelColumn,
+                  group_column: opts.groupColumn,
+                  window_size: opts.windowSize,
+                  window_stride: opts.windowStride,
                 });
                 setDatasets(await api.listDatasets());
                 if (activeProject && ds.profile.quality.leakage === 0) {
@@ -1105,15 +1355,43 @@ export const App: React.FC = () => {
                 setDatasetLoading(false);
               }
             }}
-            onDedupeDataset={async (datasetId) => {
+            onDedupeDataset={async (datasetId, mode = "both", phashThreshold = 4) => {
               setDatasetLoading(true);
               try {
-                await api.reprofileDataset(datasetId, { dedupe: true });
+                await api.reprofileDataset(datasetId, { dedupe: true, dedupe_mode: mode, phash_threshold: phashThreshold });
                 setDatasets(await api.listDatasets());
+              } catch (err) {
+                window.alert(`Dedupe failed: ${err instanceof Error ? err.message : String(err)}`);
               } finally {
                 setDatasetLoading(false);
               }
             }}
+            onReprofileDataset={async (datasetId, opts) => {
+              setDatasetLoading(true);
+              try {
+                await api.reprofileDataset(datasetId, {
+                  target_image_size: opts.targetSize,
+                  max_seq_len: opts.maxSeq,
+                  split_strategy: opts.strategy,
+                  split_ratios: opts.splitRatios,
+                  override_modality: opts.overrideModality,
+                  override_task: opts.overrideTask,
+                  label_column: opts.labelColumn,
+                  group_column: opts.groupColumn,
+                  window_size: opts.windowSize,
+                  window_stride: opts.windowStride,
+                  dedupe: opts.dedupe,
+                  dedupe_mode: opts.dedupeMode,
+                  phash_threshold: opts.phashThreshold,
+                });
+                setDatasets(await api.listDatasets());
+              } catch (err) {
+                window.alert(`Re-split failed: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onPreviewDataset={(ds) => setPreviewDataset(ds)}
             onBindDataset={async (datasetId) => {
               if (!activeProject) return;
               setDatasetLoading(true);
@@ -1127,6 +1405,36 @@ export const App: React.FC = () => {
                 setActiveProject(res.project);
                 setGraph(res.project.graph);
                 await refreshProjectRuns(res.project.id);
+              } catch (err) {
+                window.alert(`Bind dataset failed: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onRenameDataset={async (datasetId, name) => {
+              setDatasetLoading(true);
+              try {
+                await api.renameDataset(datasetId, name);
+                setDatasets(await api.listDatasets());
+                if (activeProject?.dataset_id === datasetId) {
+                  setActiveProject(await api.getProject(activeProject.id));
+                }
+              } catch (err) {
+                window.alert(`Rename dataset failed: ${err instanceof Error ? err.message : String(err)}`);
+              } finally {
+                setDatasetLoading(false);
+              }
+            }}
+            onDeleteDataset={async (datasetId) => {
+              setDatasetLoading(true);
+              try {
+                await api.deleteDataset(datasetId);
+                setDatasets(await api.listDatasets());
+                if (activeProject?.dataset_id === datasetId) {
+                  setActiveProject(await api.getProject(activeProject.id));
+                }
+              } catch (err) {
+                window.alert(`Delete dataset failed: ${err instanceof Error ? err.message : String(err)}`);
               } finally {
                 setDatasetLoading(false);
               }
@@ -1228,6 +1536,16 @@ export const App: React.FC = () => {
             searchInputRef={searchInputRef}
             onClosePanel={() => setLeftOpen(false)}
           />
+          <div
+            className={`split-handle split-handle-x ${draggingPane === "left" ? "dragging" : ""}`}
+            onPointerDown={startPaneResize("left")}
+            onDoubleClick={() => setLeftWidth(275)}
+            title="Drag to resize left panel (double-click to reset)"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize left sidebar"
+          />
+        </>
         )}
 
         <div className="center-stack">
@@ -1253,7 +1571,7 @@ export const App: React.FC = () => {
                   onConnect={handleConnect}
                   onDeleteSelected={handleDeleteSelected}
                   onDuplicateSelected={handleDuplicateSelected}
-                  onAutoLayout={() => commitGraphChange("Auto-layout", computeAutoLayout(graph), false)}
+                  onAutoLayout={() => void handleAutoStructure()}
                   onOpenInspector={() => {
                     setRightTab("inspector");
                     setRightOpen(true);
@@ -1268,6 +1586,7 @@ export const App: React.FC = () => {
                   onDeleteEdge={handleDeleteEdge}
                   onCreateFrame={handleCreateFrame}
                   onToggleFrameFold={handleToggleFrameFold}
+                  onToggleAllFrames={() => void handleToggleAllFrames()}
                   onCopySelected={handleCopySelected}
                   onPaste={handlePaste}
                   canPaste={Boolean(clipboard)}
@@ -1275,6 +1594,9 @@ export const App: React.FC = () => {
                   onValidateL1={() => void handleRunL1Server()}
                   interactionBanner={interactionBanner}
                   onDismissBanner={() => setInteractionBanner(null)}
+                  propPhase={propPhase}
+                  propActiveNodeId={propActiveNodeId}
+                  propNodeHealth={propNodeHealth}
                 />
               </div>
             )}
@@ -1288,6 +1610,12 @@ export const App: React.FC = () => {
                   onSelect={setSelectedIds}
                   reducedMotion={reducedMotion}
                   theme={theme}
+                  propPhase={propPhase}
+                  propActiveNodeId={propActiveNodeId}
+                  propNodeHealth={propNodeHealthInfo}
+                  onAutoStructure={() => void handleAutoStructure()}
+                  onToggleAllFrames={() => void handleToggleAllFrames()}
+                  onToggleFrameFold={handleToggleFrameFold}
                 />
               </div>
             )}
@@ -1316,10 +1644,41 @@ export const App: React.FC = () => {
             onRunLadderServer={handleRunLadderServer}
             onExportBundle={handleExportBundle}
             onSelectNode={(id) => setSelectedIds([id])}
+            expanded={bottomExpanded}
+            onToggleExpand={() => setBottomExpanded((e) => !e)}
+            onStartResize={startPaneResize("bottom")}
+            resizing={draggingPane === "bottom"}
+            activeTab={bottomTab}
+            onChangeTab={setBottomTab}
+            propReport={propReport}
+            propLoading={propLoading}
+            propError={propError}
+            propPhase={propPhase}
+            propActiveNodeId={propActiveNodeId}
+            selectedNodeId={selectedIds[0] ?? null}
+            propSplit={propSplit}
+            propSampleIndex={propSampleIdx}
+            onChangePropSplit={setPropSplit}
+            onChangePropSampleIndex={setPropSampleIdx}
+            onRunPropProbe={handleRunPropProbe}
+            onPlayPropAnimation={(m) => playPropAnimation(m)}
+            onStopPropAnimation={stopPropAnimation}
+            liveFlowOnTrain={liveFlowOnTrain}
+            onToggleLiveFlowOnTrain={setLiveFlowOnTrain}
           />
         </div>
 
         {rightOpen && (
+          <>
+          <div
+            className={`split-handle split-handle-x ${draggingPane === "right" ? "dragging" : ""}`}
+            onPointerDown={startPaneResize("right")}
+            onDoubleClick={() => setRightWidth(325)}
+            title="Drag to resize right inspector (double-click to reset)"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize right inspector"
+          />
           <InspectorPanel
             rightTab={rightTab}
             onChangeRightTab={setRightTab}
@@ -1341,6 +1700,7 @@ export const App: React.FC = () => {
             onAppendNextLayer={handleAppendNextLayer}
             onSuggestGhosts={(anchorNodeId) => void handleRequestGhosts({ kind: "node", node_id: anchorNodeId })}
           />
+          </>
         )}
       </div>
 
@@ -1387,6 +1747,7 @@ export const App: React.FC = () => {
           setInteractionBanner({ kind: "info", message: summary });
         }}
       />
+      <DatasetPreviewModal dataset={previewDataset} onClose={() => setPreviewDataset(null)} />
     </div>
   );
 };

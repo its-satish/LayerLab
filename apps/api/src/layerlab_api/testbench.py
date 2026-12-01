@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .datasets import IMAGE_EXTENSIONS, TABLE_EXTENSIONS, TEXT_EXTENSIONS
+from .dataset_patterns import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, TABLE_EXTENSIONS, TEXT_EXTENSIONS
 from .db import ProjectDatabase
 
 MAX_TESTBENCH_FILES = 200
@@ -25,7 +25,7 @@ payload_path = Path(sys.argv[2])
 sys.path.insert(0, str(artifact_dir))
 
 from model import LayerLabModel
-from preprocess import INPUT_SPECS, PreprocessConfig, encode_tabular_row, encode_text_ids, load_image_tensor
+from preprocess import INPUT_SPECS, PreprocessConfig, encode_tabular_row, encode_text_ids, encode_timeseries_seq, load_audio_tensor, load_image_tensor
 
 prep_cfg = PreprocessConfig()
 model = LayerLabModel()
@@ -42,8 +42,12 @@ results = []
 with torch.no_grad():
     for s in samples:
         t0 = time.perf_counter()
-        if prep_cfg.modality == "image":
+        if prep_cfg.modality in ("image", "multimodal") and "file_path" in s:
             tensor = load_image_tensor(s["file_path"], prep_cfg).unsqueeze(0)
+        elif prep_cfg.modality == "audio":
+            tensor = load_audio_tensor(s.get("file_path"), prep_cfg).unsqueeze(0)
+        elif prep_cfg.task.startswith("time_series") and "sequence" in s:
+            tensor = encode_timeseries_seq(s["sequence"], prep_cfg).unsqueeze(0)
         elif prep_cfg.modality == "text":
             tensor = encode_text_ids(s["text"], prep_cfg).unsqueeze(0)
         else:
@@ -62,6 +66,21 @@ with torch.no_grad():
                 "probs": [],
                 "latency_ms": latency_ms,
                 "snippet": s.get("snippet", ""),
+            })
+        elif logits.ndim == 4:
+            pooled = logits.mean(dim=(2, 3))
+            probs = torch.softmax(pooled[0], dim=0).cpu().tolist()
+            best_idx = int(max(range(len(probs)), key=lambda i: probs[i]))
+            best_lbl = class_names[best_idx] if best_idx < len(class_names) else f"class_{best_idx}"
+            results.append({
+                "filename": s["filename"],
+                "predicted_class": best_idx,
+                "predicted_label": best_lbl,
+                "predicted_value": best_idx,
+                "confidence": round(float(probs[best_idx]), 6),
+                "probs": [round(float(p), 6) for p in probs[:10]],
+                "latency_ms": latency_ms,
+                "snippet": f"{s.get('snippet', '')} ({tuple(logits.shape)})",
             })
         else:
             probs = torch.softmax(logits[0], dim=0).cpu().tolist()
@@ -83,8 +102,10 @@ print(json.dumps({"results": results}))
 
 
 def _expected_extensions_for_modality(modality: str) -> set[str]:
-    if modality == "image":
+    if modality in ("image", "multimodal"):
         return IMAGE_EXTENSIONS
+    if modality == "audio":
+        return AUDIO_EXTENSIONS
     if modality == "text":
         return TEXT_EXTENSIONS | TABLE_EXTENSIONS
     return TABLE_EXTENSIONS | {".json", ".jsonl"}
@@ -121,7 +142,7 @@ def run_testbench_batch(
     with tempfile.TemporaryDirectory() as tmp:
         tdir = Path(tmp)
         samples: list[dict[str, Any]] = []
-        if modality == "image":
+        if modality in ("image", "audio", "multimodal"):
             for idx, (fname, data) in enumerate(files):
                 safe = Path(fname).name
                 p = tdir / f"{idx}_{safe}"
