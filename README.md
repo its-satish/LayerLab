@@ -1,6 +1,32 @@
 # LayerLab — Local-First Visual Neural-Architecture Studio
 
-**LayerLab** is a local-first visual neural-architecture studio for designing, validating, training, evaluating, and exporting PyTorch models interactively in both a **2D DAG Canvas** and a **3D Three.js Volumetric Tensor Studio** (`2D DAG | Split | 3D Studio`), backed by a FastAPI + SQLite + PyTorch runtime.
+**LayerLab** is a local-first visual neural-architecture studio for designing, validating, training, evaluating, and exporting PyTorch, Keras, and Flax models interactively in both a **2D DAG Canvas** and a **3D Three.js Volumetric Tensor Studio** (`2D DAG | Split | 3D Studio`), backed by a FastAPI + SQLite + PyTorch runtime.
+
+---
+
+## Live Studio Preview
+
+### 1. 3D Volumetric Tensor Studio (Focus View — Sidebars & Bottom Drawer Collapsed)
+Real-time 3D architecture visualization with `[C × H × W]` / sequence slab scaling, wrapped stage layout, animated forward propagation flow, and error highlighting:
+
+![LayerLab 3D Studio Focus View](docs/images/studio-3d.png)
+
+### 2. Training Setup, Live Telemetry & Experiment Registry
+Configurable optimizer, learning rate, epochs, batch size, class-imbalance strategy, LoRA / Head-Only / Freeze-N presets, live loss/accuracy curves, VRAM estimate, and run comparison registry:
+
+![LayerLab Training Setup and Live Curves](docs/images/training-setup.png)
+
+### 3. Validation Ladder (L1–L5/L6) & Multi-Target Codegen (`PyTorch` / `Keras` / `Flax`)
+Live shape verification (`L1`), PyTorch instantiation, forward-pass shape parity, finite-gradient verification (`L2–L5`), smoke training (`L6`), and synced multi-target codegen with tier caps (`PyTorch L1–L6`, `Keras L1–L4`, `Flax L1–L4`):
+
+![LayerLab Validation Ladder and Synced Codegen](docs/images/validation-setup.png)
+
+### 4. Pretrained Import Options — Model Zoo & Sandboxed Checkpoint Parsers
+Import architectures and weights from the built-in offline **Model Zoo** with automatic head adaptation and round-trip numeric verification, or upload local **`safetensors` / HuggingFace sharded / PyTorch (`weights_only=True`) / ONNX / Keras `.keras`** files:
+
+![LayerLab Pretrained Model Zoo Import](docs/images/import-model-zoo.png)
+
+![LayerLab Local Checkpoint ONNX Keras Import](docs/images/import-local-file.png)
 
 ---
 
