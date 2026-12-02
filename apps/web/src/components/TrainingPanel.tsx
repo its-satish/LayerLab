@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import type { FineTunePreset, LoRAConfig } from "@layerlab/protocol";
-import type { ProjectRecord, RunConfig, RunRecord } from "../lib/api";
+import type { ProjectRecord, RunComparisonResponse, RunConfig, RunRecord } from "../lib/api";
 import { api } from "../lib/api";
-import { Activity, AlertTriangle, Layers, Play, Sparkles, Square, Zap } from "lucide-react";
+import { Activity, AlertTriangle, Download, GitCompare, Layers, Play, Sparkles, Square, Zap } from "lucide-react";
 
 interface TrainingPanelProps {
   project: ProjectRecord | null;
@@ -63,6 +63,9 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
   const [cfg, setCfg] = useState<RunConfig>(DEFAULT_CFG);
   const [vramInfo, setVramInfo] = useState<{ estimated_vram_mb: number; suggested_batch_size: number; over_budget: boolean } | null>(null);
   const [starting, setStarting] = useState(false);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+  const [compareData, setCompareData] = useState<RunComparisonResponse | null>(null);
+  const [comparing, setComparing] = useState(false);
 
   const activeRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
   const isRunning = activeRun?.status === "running" || activeRun?.status === "queued";
@@ -476,35 +479,142 @@ export const TrainingPanel: React.FC<TrainingPanelProps> = ({
         )}
       </div>
 
-      {/* Experiment Registry Comparison */}
+      {/* Experiment Registry & Multi-Run Comparison (FR-M11-13 / §16.9) */}
       <div style={{ padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", display: "grid", gap: 6, alignContent: "start" }}>
-        <div style={{ fontWeight: 600, fontSize: 12 }}>Experiment Registry ({runs.length})</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+          <span style={{ fontWeight: 600, fontSize: 12 }}>Experiment Registry ({runs.length})</span>
+          <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+            <button
+              className="btn btn-primary"
+              style={{ height: 22, fontSize: 10.5, padding: "0 7px" }}
+              disabled={comparing || (compareIds.length === 0 && runs.length < 1)}
+              onClick={async () => {
+                const targetIds = compareIds.length > 0 ? compareIds : runs.slice(0, 4).map((r) => r.id);
+                if (targetIds.length === 0) return;
+                setComparing(true);
+                try {
+                  setCompareData(await api.compareRuns(targetIds));
+                } finally {
+                  setComparing(false);
+                }
+              }}
+            >
+              <GitCompare size={11} /> {comparing ? "..." : compareIds.length > 0 ? `Compare (${compareIds.length})` : "Compare All"}
+            </button>
+            {compareData && (
+              <>
+                <a className="btn" style={{ height: 22, fontSize: 10, padding: "0 6px", textDecoration: "none" }} href={api.exportComparisonUrl(compareData.metric_rows.map((m) => m.run_id), "markdown")} target="_blank" rel="noreferrer">
+                  <Download size={10} /> MD
+                </a>
+                <a className="btn" style={{ height: 22, fontSize: 10, padding: "0 6px", textDecoration: "none" }} href={api.exportComparisonUrl(compareData.metric_rows.map((m) => m.run_id), "json")} target="_blank" rel="noreferrer">
+                  <Download size={10} /> JSON
+                </a>
+              </>
+            )}
+          </div>
+        </div>
         {runs.length === 0 ? (
           <div style={{ fontSize: 11.5, color: "var(--text-lo)" }}>No runs recorded for this project yet.</div>
         ) : (
           <div style={{ display: "grid", gap: 4, maxHeight: 130, overflow: "auto" }}>
-            {runs.map((r) => (
-              <button
-                key={r.id}
-                onClick={() => onSelectRun(r.id)}
-                style={{
-                  textAlign: "left",
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  padding: "5px 8px",
-                  borderRadius: 6,
-                  border: `1px solid ${activeRun?.id === r.id ? "var(--primary)" : "var(--border-subtle)"}`,
-                  background: activeRun?.id === r.id ? "var(--primary-glow)" : "var(--surface)",
-                  fontSize: 11,
-                }}
-              >
-                <span className="mono">{r.id} ({r.status})</span>
-                <span className="mono" style={{ color: "var(--cyan)" }}>
-                  {r.summary?.headline_metric !== undefined ? `${r.summary.headline_name}=${r.summary.headline_metric.toFixed(3)}` : "—"}
-                </span>
-              </button>
-            ))}
+            {runs.map((r) => {
+              const checked = compareIds.includes(r.id);
+              return (
+                <div
+                  key={r.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    padding: "4px 7px",
+                    borderRadius: 6,
+                    border: `1px solid ${activeRun?.id === r.id ? "var(--primary)" : "var(--border-subtle)"}`,
+                    background: activeRun?.id === r.id ? "var(--primary-glow)" : "var(--surface)",
+                    fontSize: 11,
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    title="Include in comparison"
+                    onChange={(e) =>
+                      setCompareIds((prev) => (e.target.checked ? [...prev, r.id] : prev.filter((id) => id !== r.id)))
+                    }
+                  />
+                  <button
+                    onClick={() => onSelectRun(r.id)}
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      textAlign: "left",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                      background: "transparent",
+                      border: "none",
+                      padding: 0,
+                      color: "inherit",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span className="mono">{r.id} ({r.status})</span>
+                    <span className="mono" style={{ color: "var(--cyan)" }}>
+                      {r.summary?.headline_metric !== undefined ? `${r.summary.headline_name}=${r.summary.headline_metric.toFixed(3)}` : "—"}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {compareData && (
+          <div style={{ display: "grid", gap: 6, paddingTop: 6, borderTop: "1px solid var(--border-subtle)" }}>
+            <svg viewBox="0 0 280 72" style={{ width: "100%", height: 72, background: "var(--surface)", borderRadius: 6, border: "1px solid var(--border-subtle)" }}>
+              {compareData.curves.map((c, idx) => {
+                const cols = ["var(--cyan)", "var(--primary)", "var(--success)", "var(--warn)"];
+                const vals = c.points.map((p) => p.val_loss);
+                if (vals.length === 0) return null;
+                const localMax = Math.max(0.1, ...compareData.curves.flatMap((cc) => cc.points.map((pp) => pp.val_loss)));
+                const poly =
+                  vals.length === 1
+                    ? `0,40 280,40`
+                    : vals
+                        .map((v, i) => `${((i / (vals.length - 1)) * 280).toFixed(1)},${(66 - Math.min(1, v / localMax) * 58).toFixed(1)}`)
+                        .join(" ");
+                return <polyline key={c.run_id} fill="none" stroke={cols[idx % cols.length]} strokeWidth="2" points={poly} />;
+              })}
+            </svg>
+            <div style={{ overflowX: "auto" }}>
+              <table className="mono" style={{ width: "100%", borderCollapse: "collapse", fontSize: 10 }}>
+                <thead>
+                  <tr style={{ color: "var(--text-lo)", textAlign: "left", borderBottom: "1px solid var(--border-subtle)" }}>
+                    <th style={{ padding: "3px 4px" }}>Run</th>
+                    <th style={{ padding: "3px 4px" }}>ValLoss</th>
+                    <th style={{ padding: "3px 4px" }}>Metric</th>
+                    <th style={{ padding: "3px 4px" }}>Δ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {compareData.metric_rows.map((m) => (
+                    <tr key={m.run_id} style={{ borderBottom: "1px solid var(--border-subtle)" }}>
+                      <td style={{ padding: "3px 4px" }}>{m.run_id.slice(0, 10)}</td>
+                      <td style={{ padding: "3px 4px" }}>{m.best_val_loss !== null ? m.best_val_loss.toFixed(4) : "—"}</td>
+                      <td style={{ padding: "3px 4px", color: "var(--cyan)" }}>{m.headline_metric !== null ? m.headline_metric.toFixed(4) : "—"}</td>
+                      <td style={{ padding: "3px 4px", color: m.delta_vs_baseline >= 0 ? "var(--success)" : "var(--error)" }}>
+                        {m.delta_vs_baseline >= 0 ? "+" : ""}
+                        {m.delta_vs_baseline.toFixed(4)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {compareData.config_diffs.length > 0 && (
+              <div className="mono" style={{ fontSize: 10, color: "var(--text-mid)" }}>
+                Config diffs: {compareData.config_diffs.map((d) => d.key).join(", ")}
+              </div>
+            )}
           </div>
         )}
       </div>

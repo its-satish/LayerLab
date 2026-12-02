@@ -787,7 +787,9 @@ def emit_pytorch_module(
 
         if entry["catalog_id"] == "custom_module":
             op_name = entry["resolved_params"].get("op_name", "OpaqueOp")
-            init_lines.append(f"        # Custom / Opaque Module: {op_name} (best-effort declared shape)")
+            doc_hdr = entry["notes"].strip() or f"Opaque Custom Module {op_name}"
+            init_lines.append(f"        # Custom / Opaque Module [{entry['id']}]: {op_name}")
+            init_lines.append(f"        # Doc: {doc_hdr.splitlines()[0]}")
 
         expr, is_lora_adapted = _emit_init_expr(entry, helpers_needed, lora_config=lora_config)
         if is_lora_adapted:
@@ -890,6 +892,7 @@ def emit_pytorch_module(
         }
 
     return {
+        "target": "pytorch",
         "class_name": class_name,
         "ir": ir,
         "code": formatted_code,
@@ -897,6 +900,38 @@ def emit_pytorch_module(
         "lora_enabled": lora_on,
         "lora_adapted_nodes": lora_adapted_nodes,
     }
+
+
+def emit_target_module(
+    graph: dict[str, Any],
+    target: str = "pytorch",
+    task_card: dict[str, Any] | None = None,
+    class_name: str = "LayerLabModel",
+    project_name: str = "LayerLab Architecture",
+    eval_res: dict[str, Any] | None = None,
+    lora_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Emit deterministic module code for PyTorch, Keras Functional API, or Flax Linen (FR-M06-02/03/04)."""
+    t = (target or "pytorch").lower()
+    if t == "pytorch":
+        return emit_pytorch_module(
+            graph,
+            task_card=task_card,
+            class_name=class_name,
+            project_name=project_name,
+            eval_res=eval_res,
+            lora_config=lora_config,
+        )
+    ir = build_typed_ir(graph, task_card, eval_res)
+    if t == "keras":
+        from .codegen_targets import emit_keras_module
+
+        return emit_keras_module(ir, task_card=task_card, class_name=class_name, project_name=project_name)
+    if t == "flax":
+        from .codegen_targets import emit_flax_module
+
+        return emit_flax_module(ir, task_card=task_card, class_name=class_name, project_name=project_name)
+    raise ValueError(f"Unsupported codegen target: {target!r}. Supported: pytorch, keras, flax")
 
 
 def _concrete_shape_tuple(dims: list[Any] | None, batch_size: int = 2) -> tuple[int, ...]:

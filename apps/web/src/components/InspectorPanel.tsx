@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import type {
+  GraphDocument,
   GraphNode,
   InverseSolveResult,
   LayerDescriptor,
@@ -9,11 +10,12 @@ import type {
 } from "@layerlab/protocol";
 import { CatalogIndex, dimAsInt, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS, formatCompactNumber } from "../lib/theme";
-import { api, type CodeEmitResponse, type ValidationLadderReport } from "../lib/api";
+import { api, type CodeEmitResponse, type CodegenTarget, type CopilotPreset, type ValidationLadderReport } from "../lib/api";
 import { CodePanel } from "./CodePanel";
-import { AlertTriangle, CheckCircle2, Code2, GitCompare, Lock, Plus, Sliders, Sparkles, Unlock, Wand2, X } from "lucide-react";
+import { CopilotPanel, type CopilotPresetTrigger } from "./CopilotPanel";
+import { AlertTriangle, Bot, CheckCircle2, Code2, GitCompare, Lock, Plus, Sliders, Sparkles, Unlock, Wand2, X } from "lucide-react";
 
-export type RightPanelTab = "inspector" | "code" | "diff";
+export type RightPanelTab = "inspector" | "code" | "diff" | "copilot";
 
 interface InspectorPanelProps {
   rightTab: RightPanelTab;
@@ -26,6 +28,9 @@ interface InspectorPanelProps {
   taskCard: TaskCard | null;
   budget: SuggestionBudget | null;
   onChangeBudget: (budget: SuggestionBudget | null) => void;
+  codegenTarget: CodegenTarget;
+  onChangeCodegenTarget: (t: CodegenTarget) => void;
+  onValidateTarget?: (t: CodegenTarget) => void;
   emittedCode: CodeEmitResponse | null;
   codeLoading: boolean;
   diffText: string;
@@ -35,6 +40,15 @@ interface InspectorPanelProps {
   onUpdateNotes: (nodeId: string, notes: string) => void;
   onAppendNextLayer: (fromNodeId: string, nextDesc: LayerDescriptor) => void;
   onSuggestGhosts: (anchorNodeId: string) => void;
+  projectId: string | null;
+  graph: GraphDocument;
+  auditOptOut: boolean;
+  onToggleAuditOptOut: (next: boolean) => Promise<void>;
+  pendingCopilotTrigger: CopilotPresetTrigger | null;
+  onConsumeCopilotTrigger: () => void;
+  onTriggerCopilotPreset: (preset: CopilotPreset, prompt: string, nodeId?: string | null) => void;
+  onApplyPatchedGraph: (nextGraph: GraphDocument, label: string) => void;
+  onOpenSecuritySettings: () => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -48,6 +62,9 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   taskCard,
   budget,
   onChangeBudget,
+  codegenTarget,
+  onChangeCodegenTarget,
+  onValidateTarget,
   emittedCode,
   codeLoading,
   diffText,
@@ -57,6 +74,15 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onUpdateNotes,
   onAppendNextLayer,
   onSuggestGhosts,
+  projectId,
+  graph,
+  auditOptOut,
+  onToggleAuditOptOut,
+  pendingCopilotTrigger,
+  onConsumeCopilotTrigger,
+  onTriggerCopilotPreset,
+  onApplyPatchedGraph,
+  onOpenSecuritySettings,
 }) => {
   const [unlockedParams, setUnlockedParams] = useState<Set<string>>(() => new Set());
   const [targetH, setTargetH] = useState(28);
@@ -87,17 +113,24 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         </button>
         <button
           className={rightTab === "code" ? "active" : ""}
-          style={{ padding: "3px 8px", fontSize: 11.5 }}
+          style={{ padding: "3px 7px", fontSize: 11.5 }}
           onClick={() => onChangeRightTab("code")}
         >
-          <Code2 size={12} /> PyTorch
+          <Code2 size={12} /> Code
         </button>
         <button
           className={rightTab === "diff" ? "active" : ""}
-          style={{ padding: "3px 8px", fontSize: 11.5 }}
+          style={{ padding: "3px 7px", fontSize: 11.5 }}
           onClick={() => onChangeRightTab("diff")}
         >
           <GitCompare size={12} /> Diff
+        </button>
+        <button
+          className={rightTab === "copilot" ? "active" : ""}
+          style={{ padding: "3px 7px", fontSize: 11.5 }}
+          onClick={() => onChangeRightTab("copilot")}
+        >
+          <Bot size={12} /> Copilot
         </button>
       </div>
       {onClosePanel && (
@@ -108,12 +141,36 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
     </div>
   );
 
+  if (rightTab === "copilot") {
+    return (
+      <aside className="inspector-panel" aria-label="AI Copilot">
+        {panelTopBar}
+        <CopilotPanel
+          projectId={projectId}
+          auditOptOut={auditOptOut}
+          onToggleAuditOptOut={onToggleAuditOptOut}
+          graph={graph}
+          taskCard={taskCard}
+          selectedNodeId={node?.id ?? null}
+          codegenTarget={codegenTarget}
+          pendingTrigger={pendingCopilotTrigger}
+          onConsumePendingTrigger={onConsumeCopilotTrigger}
+          onApplyPatchedGraph={onApplyPatchedGraph}
+          onOpenSecuritySettings={onOpenSecuritySettings}
+        />
+      </aside>
+    );
+  }
+
   if (rightTab === "code" || rightTab === "diff") {
     return (
       <aside className="inspector-panel" aria-label="Code and Diff Viewer">
         {panelTopBar}
         <CodePanel
           mode={rightTab}
+          target={codegenTarget}
+          onChangeTarget={onChangeCodegenTarget}
+          onValidateTarget={onValidateTarget}
           emitted={emittedCode}
           diffText={diffText}
           selectedNodeId={node?.id ?? null}
@@ -514,6 +571,36 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               ))}
             </div>
           )}
+        </div>
+
+        {/* Copilot Quick Actions for Selected Block (FR-M09-09) */}
+        <div style={{ display: "grid", gap: 6 }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: "var(--text-lo)", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+            Copilot Block Actions
+          </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
+            <button
+              className="btn"
+              style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+              onClick={() => onTriggerCopilotPreset("explain_block", `Explain ${desc.name} (${node.id}) shape math`, node.id)}
+            >
+              <Bot size={11} /> Explain Block
+            </button>
+            <button
+              className="btn"
+              style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+              onClick={() => onTriggerCopilotPreset("why_invalid", `Check why ${node.id} is invalid or suboptimal`, node.id)}
+            >
+              <Bot size={11} /> Why Invalid
+            </button>
+            <button
+              className="btn"
+              style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+              onClick={() => onTriggerCopilotPreset("suggest_next_layers", `Suggest next layers after ${node.id}`, node.id)}
+            >
+              <Sparkles size={11} /> Next Layers
+            </button>
+          </div>
         </div>
 
         {/* Notes (train-time / annotation) */}

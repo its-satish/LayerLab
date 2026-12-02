@@ -9,6 +9,7 @@ import type {
   SuggestionAnchor,
 } from "@layerlab/protocol";
 import { formatShape, IncrementalShapeEngine } from "@layerlab/shape-engine";
+import type { CopilotPreset } from "../lib/api";
 import { CATEGORY_COLORS, EDGE_FAMILY_COLORS, formatCompactNumber } from "../lib/theme";
 import {
   computeCollapsedFrames,
@@ -20,6 +21,7 @@ import {
 import {
   AlertCircle,
   AlertTriangle,
+  Bot,
   Check,
   CheckCircle2,
   Clipboard,
@@ -74,6 +76,7 @@ interface DagCanvas2DProps {
   propPhase?: "idle" | "forward" | "backward";
   propActiveNodeId?: string | null;
   propNodeHealth?: Record<string, string>;
+  onTriggerCopilotPreset?: (preset: CopilotPreset, prompt: string, nodeId?: string | null) => void;
 }
 
 interface PositionedGhost {
@@ -117,6 +120,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
   propPhase = "idle",
   propActiveNodeId = null,
   propNodeHealth = {},
+  onTriggerCopilotPreset,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 32, y: 40 });
@@ -1390,6 +1394,32 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
                 <span>Inspect & Docs</span>
                 <Sliders size={13} />
               </button>
+              {onTriggerCopilotPreset && (
+                <>
+                  <button
+                    className="dag-ctx-item"
+                    onClick={() => {
+                      onSelect([ctxMenu.nodeId!]);
+                      onTriggerCopilotPreset("explain_block", `Explain block ${ctxMenu.nodeId!} shapes`, ctxMenu.nodeId!);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <span>Copilot: Explain Block</span>
+                    <Bot size={13} color="var(--cyan)" />
+                  </button>
+                  <button
+                    className="dag-ctx-item"
+                    onClick={() => {
+                      onSelect([ctxMenu.nodeId!]);
+                      onTriggerCopilotPreset("why_invalid", `Check why ${ctxMenu.nodeId!} is invalid`, ctxMenu.nodeId!);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <span>Copilot: Why Invalid?</span>
+                    <Bot size={13} color="var(--warn)" />
+                  </button>
+                </>
+              )}
               <button
                 className="dag-ctx-item"
                 onClick={() => {

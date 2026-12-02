@@ -869,6 +869,7 @@ class RunManager:
         self.db = db
         self._lock = threading.Lock()
         self._active_procs: dict[str, tuple[subprocess.Popen[str], int | None]] = {}
+        self._pending_payloads: dict[str, tuple[Path, dict[str, Any], dict[str, Any], dict[str, Any]]] = {}
         self._subscribers: dict[str, list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]]] = {}
         self._latest_prop: dict[str, dict[str, Any]] = {}
 
@@ -896,6 +897,9 @@ class RunManager:
         self,
         project_id: str,
         config: dict[str, Any],
+        *,
+        owner_id: str = "user_local",
+        priority: int = 0,
     ) -> dict[str, Any]:
         proj = self.db.get_project(project_id)
         if proj is None:
@@ -995,6 +999,13 @@ class RunManager:
         diag = collect_diagnostics()
         req_dev = str(config.get("device", "auto"))
         eff_dev = "cuda:0" if (req_dev != "cpu" and diag.get("cuda_available")) else "cpu"
+        vram_est = estimate_vram_mb(
+            working_graph,
+            proj.get("task_card"),
+            batch_size=int(config.get("batch_size", 16)),
+            amp=bool(config.get("amp", False)),
+        )
+        vram_req = int(vram_est.get("estimated_vram_mb", 256))
 
         run_rec = self.db.create_run(
             run_id=run_id,
@@ -1006,15 +1017,77 @@ class RunManager:
             device=eff_dev,
             artifact_dir=str(artifact_dir),
             status="queued",
+            owner_id=owner_id,
         )
+        self.db.upsert_queue_job(
+            f"job_{uuid.uuid4().hex[:10]}",
+            run_id,
+            owner_id,
+            state="queued",
+            priority=priority,
+            vram_req_mb=vram_req,
+            device=eff_dev,
+        )
+        with self._lock:
+            self._pending_payloads[run_id] = (artifact_dir, ds, proj, ladder)
+        self._dispatch_queue()
+        return self.db.get_run(run_id) or run_rec
 
-        thread = threading.Thread(
-            target=self._run_worker_thread,
-            args=(run_id, artifact_dir, ds, proj, ladder),
-            daemon=True,
-        )
-        thread.start()
-        return run_rec
+    def _dispatch_queue(self) -> None:
+        """Schedule queued jobs subject to per-user concurrency, fair ordering, priority, and VRAM reservation (§16.6)."""
+        to_launch: list[tuple[str, Path, dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+        diag = collect_diagnostics()
+        gpu_budget_mb = float(diag["gpus"][0]["vram_total_mb"]) if diag.get("gpus") else 16384.0
+        max_host_slots = 1 if diag.get("gpus") else 2
+
+        with self._lock:
+            jobs = self.db.list_queue_jobs()
+            running = [j for j in jobs if j["state"] == "running"]
+            queued = [j for j in jobs if j["state"] == "queued" and j["run_id"] in self._pending_payloads]
+            running_by_user: dict[str, int] = {}
+            reserved_vram = 0
+            for j in running:
+                uid = j["user_id"]
+                running_by_user[uid] = running_by_user.get(uid, 0) + 1
+                reserved_vram += int(j.get("vram_req_mb") or 256)
+
+            # Sort queued jobs by priority DESC, then fair per-user active load ASC, then FIFO enqueued_at ASC
+            queued.sort(key=lambda j: (-int(j.get("priority", 0)), running_by_user.get(j["user_id"], 0), j["enqueued_at"]))
+
+            slots_used = len(running)
+            for j in queued:
+                if slots_used >= max_host_slots:
+                    break
+                uid = j["user_id"]
+                user_limit = int(j.get("concurrency_limit") or 1)
+                if running_by_user.get(uid, 0) >= user_limit:
+                    continue
+                vram_need = int(j.get("vram_req_mb") or 256)
+                if j["device"].startswith("cuda") and slots_used > 0 and reserved_vram + vram_need > gpu_budget_mb:
+                    continue
+                payload = self._pending_payloads.pop(j["run_id"], None)
+                if payload is None:
+                    continue
+                self.db.update_queue_job_state(j["run_id"], "running", started=True)
+                running_by_user[uid] = running_by_user.get(uid, 0) + 1
+                reserved_vram += vram_need
+                slots_used += 1
+                artifact_dir, ds, proj, ladder = payload
+                to_launch.append((j["run_id"], artifact_dir, ds, proj, ladder))
+
+        for rid, artifact_dir, ds, proj, ladder in to_launch:
+            t = threading.Thread(
+                target=self._run_worker_thread,
+                args=(rid, artifact_dir, ds, proj, ladder),
+                daemon=True,
+            )
+            t.start()
+
+    def set_job_priority(self, job_id: str, priority: int) -> dict[str, Any] | None:
+        res = self.db.set_queue_job_priority(job_id, priority)
+        if res:
+            self._dispatch_queue()
+        return res
 
     def _run_worker_thread(
         self,
@@ -1103,7 +1176,9 @@ class RunManager:
 
         cur = self.db.get_run(run_id)
         if cur and cur["status"] == "cancelled":
+            self.db.update_queue_job_state(run_id, "cancelled", finished=True)
             self._publish(run_id, {"type": "status", "status": "cancelled"})
+            self._dispatch_queue()
             return
 
         if ret != 0 or failed_msg:
@@ -1114,7 +1189,9 @@ class RunManager:
                 finished_at=datetime.now(UTC).isoformat(),
                 summary={"error": err, "logs": logs, "oom_recoveries": oom_recoveries},
             )
+            self.db.update_queue_job_state(run_id, "failed", finished=True)
             self._publish(run_id, {"type": "status", "status": "failed", "error": err})
+            self._dispatch_queue()
             return
 
         # Compute rich validation Evaluation Report (confusion matrix, ECE, bootstrap CI, error gallery)
@@ -1168,7 +1245,9 @@ class RunManager:
             summary=summary,
             eval_report=eval_report,
         )
+        self.db.update_queue_job_state(run_id, "completed", finished=True)
         self._publish(run_id, {"type": "status", "status": "completed", "run_id": run_id, "eval_report": eval_report})
+        self._dispatch_queue()
 
     def get_run_propagation(self, run_id: str) -> dict[str, Any] | None:
         with self._lock:
@@ -1188,13 +1267,16 @@ class RunManager:
         if run is None:
             raise ValueError("Run not found")
         self.db.update_run(run_id, status="cancelled", finished_at=datetime.now(UTC).isoformat())
+        self.db.update_queue_job_state(run_id, "cancelled", finished=True)
         with self._lock:
+            self._pending_payloads.pop(run_id, None)
             entry = self._active_procs.pop(run_id, None)
         if entry:
             proc, job = entry
             _kill_process_tree(proc.pid, job)
         else:
             _kill_process_tree(run.get("pid"), None)
+        self._dispatch_queue()
         return self.db.get_run(run_id)  # type: ignore[return-value]
 
     def evaluate_test_split(self, run_id: str) -> dict[str, Any]:
@@ -1254,3 +1336,114 @@ class RunManager:
             "holdout_warning": warning,
             "report": test_eval,
         }
+
+
+def compare_runs(db: ProjectDatabase, run_ids: list[str]) -> dict[str, Any]:
+    """Compare up to 50 training runs: overlaid curves, config diffs, metric deltas, and bootstrap CIs (§16.9)."""
+    selected: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rid in run_ids[:50]:
+        if rid in seen:
+            continue
+        r = db.get_run(rid)
+        if r is not None:
+            selected.append(r)
+            seen.add(rid)
+    if not selected:
+        raise ValueError("Select at least one valid run to compare.")
+
+    base = selected[0]
+    base_summary = base.get("summary") or {}
+    base_headline = base_summary.get("headline_metric")
+
+    all_cfg_keys: set[str] = set()
+    for r in selected:
+        all_cfg_keys.update((r.get("config") or {}).keys())
+
+    config_diffs: list[dict[str, Any]] = []
+    for k in sorted(all_cfg_keys):
+        vals = {r["id"]: (r.get("config") or {}).get(k) for r in selected}
+        serialized = {json.dumps(v, sort_keys=True) for v in vals.values()}
+        if len(serialized) > 1:
+            config_diffs.append({"key": k, "values": vals})
+
+    curves: list[dict[str, Any]] = []
+    metric_rows: list[dict[str, Any]] = []
+    for idx, r in enumerate(selected):
+        hist = r.get("metrics_history") or []
+        curves.append({
+            "run_id": r["id"],
+            "status": r["status"],
+            "points": [
+                {
+                    "epoch": pt["epoch"],
+                    "step": pt["step"],
+                    "train_loss": pt["loss"],
+                    "val_loss": (pt.get("metrics") or {}).get("val_loss", pt["loss"]),
+                    "val_metric": (pt.get("metrics") or {}).get("val_metric", 0.0),
+                    "lr": pt["lr"],
+                }
+                for pt in hist
+            ],
+        })
+        sm = r.get("summary") or {}
+        ev = r.get("eval_report") or {}
+        hval = sm.get("headline_metric")
+        delta = round(float(hval) - float(base_headline), 6) if (idx > 0 and hval is not None and base_headline is not None) else 0.0
+        ci = ev.get("confidence_interval") or ev.get("headline_ci_95")
+        metric_rows.append({
+            "run_id": r["id"],
+            "project_id": r["project_id"],
+            "status": r["status"],
+            "device": r["device"],
+            "epochs_logged": len(hist),
+            "best_val_loss": sm.get("best_val_loss"),
+            "headline_name": sm.get("headline_name") or ("rmse" if ev.get("task_type") == "regression" else "accuracy"),
+            "headline_metric": hval,
+            "delta_vs_baseline": delta,
+            "ci_95": ci,
+            "created_at": r["created_at"],
+            "artifact_dir": r["artifact_dir"],
+        })
+
+    return {
+        "baseline_run_id": base["id"],
+        "run_count": len(selected),
+        "config_diffs": config_diffs,
+        "metric_rows": metric_rows,
+        "curves": curves,
+    }
+
+
+def comparison_to_markdown(comp: dict[str, Any]) -> str:
+    """Export multi-run comparison report as clean Markdown (FR-M11-13 / §16.9)."""
+    lines = [
+        "# LayerLab Multi-Run Comparison Report",
+        "",
+        f"- **Baseline Run:** `{comp['baseline_run_id']}`",
+        f"- **Compared Runs:** {comp['run_count']}",
+        "",
+        "## Metrics Summary",
+        "",
+        "| Run ID | Status | Device | Epochs | Best Val Loss | Headline Metric | Delta vs Baseline | 95% CI |",
+        "|---|---|---|---:|---:|---:|---:|---|",
+    ]
+    for m in comp["metric_rows"]:
+        ci = m.get("ci_95")
+        ci_str = f"[{ci[0]:.4f}, {ci[1]:.4f}]" if isinstance(ci, (list, tuple)) and len(ci) >= 2 else "—"
+        hm = f"{m['headline_name']}={m['headline_metric']:.4f}" if m.get("headline_metric") is not None else "—"
+        bvl = f"{m['best_val_loss']:.4f}" if m.get("best_val_loss") is not None else "—"
+        lines.append(
+            f"| `{m['run_id']}` | {m['status']} | {m['device']} | {m['epochs_logged']} | {bvl} | {hm} | {m['delta_vs_baseline']:+.4f} | {ci_str} |"
+        )
+    lines.extend(["", "## Hyperparameter & Config Diffs", ""])
+    if not comp["config_diffs"]:
+        lines.append("_All selected runs share identical training configuration._")
+    else:
+        hdr = "| Parameter | " + " | ".join(f"`{m['run_id']}`" for m in comp["metric_rows"]) + " |"
+        sep = "|---|" + "|".join("---" for _ in comp["metric_rows"]) + "|"
+        lines.extend([hdr, sep])
+        for diff in comp["config_diffs"]:
+            row = f"| `{diff['key']}` | " + " | ".join(f"`{diff['values'].get(m['run_id'])}`" for m in comp["metric_rows"]) + " |"
+            lines.append(row)
+    return "\n".join(lines) + "\n"

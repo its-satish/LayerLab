@@ -23,6 +23,8 @@ import {
   ChevronDown,
   ChevronUp,
   Cpu,
+  FileCode2,
+  FileText,
   Flame,
   FlaskConical,
   Maximize2,
@@ -58,6 +60,8 @@ interface BottomDrawerProps {
   onRunL1Server: () => void;
   onRunLadderServer: (maxTier?: "L5" | "L6") => void;
   onExportBundle: () => void;
+  onExportOnnx?: () => void;
+  onExportHtml?: () => void;
   onSelectNode: (nodeId: string) => void;
   expanded?: boolean;
   onToggleExpand?: () => void;
@@ -104,6 +108,8 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
   onRunL1Server,
   onRunLadderServer,
   onExportBundle,
+  onExportOnnx,
+  onExportHtml,
   onSelectNode,
   expanded = false,
   onToggleExpand,
@@ -332,10 +338,32 @@ export const BottomDrawer: React.FC<BottomDrawerProps> = ({
             style={{ height: 24, fontSize: 11 }}
             onClick={onExportBundle}
             disabled={exportLoading || !l1Pass}
-            title="Validate L1–L5 and export runnable PyTorch Bundle v1 (.zip)"
+            title="Validate L1–L5 and export runnable PyTorch + ONNX + HF + HTML Bundle v1 (.zip)"
           >
             <PackageCheck size={12} color="var(--cyan)" /> {exportLoading ? "Packing..." : "Export Bundle"}
           </button>
+          {onExportOnnx && (
+            <button
+              className="btn"
+              style={{ height: 24, fontSize: 11 }}
+              onClick={onExportOnnx}
+              disabled={exportLoading || !l1Pass}
+              title="Export verified ONNX model (.onnx, opset 17)"
+            >
+              <FileCode2 size={12} color="var(--primary)" /> ONNX
+            </button>
+          )}
+          {onExportHtml && (
+            <button
+              className="btn"
+              style={{ height: 24, fontSize: 11 }}
+              onClick={onExportHtml}
+              disabled={exportLoading}
+              title="Export offline self-contained HTML architecture & run snapshot"
+            >
+              <FileText size={12} color="var(--success)" /> HTML
+            </button>
+          )}
           {onToggleExpand && (
             <button
               className="btn btn-ghost"

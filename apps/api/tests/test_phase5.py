@@ -162,6 +162,29 @@ def test_hf_sharded_index_and_offline_cache_manager(tmp_path: Path) -> None:
     pruned = client.delete("/api/import/cache/hf/mlp-tabular-classifier")
     assert pruned.status_code == 200 and pruned.json()["deleted"] is True
 
+    # On-demand download + clear all cache
+    dl = client.post("/api/import/cache/hf/mlp-tabular-classifier/download", json={"prefer_remote": False})
+    assert dl.status_code == 200 and dl.json()["downloaded"] is True
+    listed = client.get("/api/import/cache").json()
+    assert len(listed["entries"]) == 1 and listed["total_size_bytes"] > 0
+    cleared = client.delete("/api/import/cache")
+    assert cleared.status_code == 200 and cleared.json()["cleared_count"] == 1
+    assert client.get("/api/import/cache").json()["entries"] == []
+
+    # Verify all 6 domain categories in Model Zoo generate L1-valid graphs & enforce gated HF token check
+    zoo_all = client.get("/api/import/zoo").json()["models"]
+    cats = {m["category"] for m in zoo_all}
+    assert {"classification", "segmentation", "object_detection", "regression_timeseries", "anomaly_detection", "medical"} <= cats
+    gated_fail = client.post("/api/import/cache/hf/uni-pathology/download", json={"prefer_remote": True})
+    assert gated_fail.status_code == 400 and "Token" in gated_fail.text
+
+    for cat in ("classification", "segmentation", "object_detection", "regression_timeseries", "anomaly_detection", "medical"):
+        sample_m = next(m for m in zoo_all if m["category"] == cat and m["fidelity_tier"] == "structural")
+        if sample_m["availability"] == "architecture_template":
+            imp = client.post("/api/import/zoo", json={"model_id": sample_m["model_id"], "offline_mode": True, "run_roundtrip": False})
+            assert imp.status_code == 200, imp.text
+            assert imp.json()["import_report"]["eval"]["valid"] is True
+
 
 def test_onnx_and_keras_opaque_custom_module_validation(tmp_path: Path) -> None:
     """PRD FR-M08-03, FR-M08-04, §13.2: unsupported ops map to custom_module requiring user confirmation."""

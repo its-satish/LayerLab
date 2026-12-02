@@ -664,6 +664,7 @@ def _finalize_ingested_dataset(
     label_column: str | None = None,
     text_column: str | None = None,
     group_column: str | None = None,
+    owner_id: str = "user_local",
 ) -> dict[str, Any]:
     detected = _detect_modality_and_records(
         raw_dir,
@@ -700,6 +701,7 @@ def _finalize_ingested_dataset(
         snapshot_hash=snapshot_hash,
         storage_path=str(storage_dir),
         manifest=manifest,
+        owner_id=owner_id,
     )
 
 
@@ -720,6 +722,7 @@ def ingest_uploaded_dataset(
     label_column: str | None = None,
     text_column: str | None = None,
     group_column: str | None = None,
+    owner_id: str = "user_local",
 ) -> dict[str, Any]:
     dataset_id = f"ds_{uuid.uuid4().hex[:10]}"
     ds_dir = (db.data_dir / "datasets" / dataset_id).resolve()
@@ -744,6 +747,7 @@ def ingest_uploaded_dataset(
         label_column=label_column,
         text_column=text_column,
         group_column=group_column,
+        owner_id=owner_id,
     )
 
 
@@ -764,6 +768,7 @@ def ingest_local_dataset(
     label_column: str | None = None,
     text_column: str | None = None,
     group_column: str | None = None,
+    owner_id: str = "user_local",
 ) -> dict[str, Any]:
     """Ingest a local directory in-place (no copy) or a local .zip archive from disk."""
     cleaned = local_path.strip().strip('"').strip("'")
@@ -805,6 +810,7 @@ def ingest_local_dataset(
         label_column=label_column,
         text_column=text_column,
         group_column=group_column,
+        owner_id=owner_id,
     )
 
 
@@ -1037,7 +1043,7 @@ def generate_mixed_format_image_files(count_per_class: int = 24, size: int = 48)
     return files
 
 
-def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes") -> dict[str, Any]:
+def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes", *, owner_id: str = "user_local") -> dict[str, Any]:
     """Generate a bundled license-safe local sample dataset (PRD FR-M15-07)."""
     if kind == "vision_shapes":
         files = generate_mixed_format_image_files(count_per_class=24, size=48)
@@ -1048,6 +1054,7 @@ def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes") -> d
             override_modality="image",
             override_task="image_classification",
             target_image_size=48,
+            owner_id=owner_id,
         )
 
     if kind == "text_topics":
@@ -1091,6 +1098,7 @@ def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes") -> d
             override_modality="text",
             override_task="text_classification",
             max_seq_len=24,
+            owner_id=owner_id,
         )
 
     if kind in {"tabular_synth", "tabular_reg_synth"}:
@@ -1116,6 +1124,7 @@ def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes") -> d
             [("tabular.csv", buf.getvalue().encode("utf-8"))],
             override_modality="tabular",
             override_task="tabular_regression" if is_reg else "tabular_classification",
+            owner_id=owner_id,
         )
 
     raise ValueError(f"Unknown sample dataset kind: {kind}")

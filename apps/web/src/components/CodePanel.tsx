@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import type { CodeEmitResponse, ValidationLadderReport } from "../lib/api";
+import type { CodeEmitResponse, CodegenTarget, ValidationLadderReport } from "../lib/api";
 import { Check, Copy, FileCode2, GitCompare, ShieldAlert, ShieldCheck } from "lucide-react";
 
 interface CodePanelProps {
   mode: "code" | "diff";
+  target: CodegenTarget;
+  onChangeTarget: (t: CodegenTarget) => void;
+  onValidateTarget?: (t: CodegenTarget) => void;
   emitted: CodeEmitResponse | null;
   diffText: string;
   selectedNodeId: string | null;
@@ -14,6 +17,9 @@ interface CodePanelProps {
 
 export const CodePanel: React.FC<CodePanelProps> = ({
   mode,
+  target,
+  onChangeTarget,
+  onValidateTarget,
   emitted,
   diffText,
   selectedNodeId,
@@ -66,15 +72,54 @@ export const CodePanel: React.FC<CodePanelProps> = ({
   if (loading && !emitted) {
     return (
       <div className="panel-scroll" style={{ color: "var(--text-lo)", display: "grid", placeItems: "center" }}>
-        Emitting deterministic PyTorch code...
+        Emitting deterministic {target} code...
       </div>
     );
   }
+
+  const targetSelectorBar = (
+    <div
+      style={{
+        padding: "5px 10px",
+        borderBottom: "1px solid var(--border-subtle)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 6,
+        flexWrap: "wrap",
+      }}
+    >
+      <div className="segmented" style={{ padding: 1 }}>
+        {(
+          [
+            { id: "pytorch", label: "PyTorch (L1-L6)" },
+            { id: "keras", label: "Keras (L1-L4)" },
+            { id: "flax", label: "Flax (L1-L4)" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.id}
+            className={target === t.id ? "active" : ""}
+            style={{ padding: "2px 7px", fontSize: 10.5 }}
+            onClick={() => onChangeTarget(t.id)}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {onValidateTarget && (
+        <button className="btn" style={{ height: 22, padding: "0 7px", fontSize: 10.5 }} onClick={() => onValidateTarget(target)}>
+          Validate {target}
+        </button>
+      )}
+    </div>
+  );
 
   if (mode === "diff") {
     const diffLines = diffText ? diffText.split("\n") : [];
     return (
       <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+        {targetSelectorBar}
         <div
           style={{
             padding: "6px 10px",
@@ -87,7 +132,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
           }}
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-            <GitCompare size={13} color="var(--primary)" /> Diff vs Baseline Emit
+            <GitCompare size={13} color="var(--primary)" /> Diff vs Baseline Emit ({target})
           </span>
           <button className="btn" style={{ height: 22, padding: "0 7px", fontSize: 11 }} onClick={copySource} disabled={!diffText}>
             {copied ? <Check size={11} /> : <Copy size={11} />} {copied ? "Copied" : "Copy"}
@@ -133,6 +178,7 @@ export const CodePanel: React.FC<CodePanelProps> = ({
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+      {targetSelectorBar}
       <div
         style={{
           padding: "6px 10px",
@@ -145,26 +191,27 @@ export const CodePanel: React.FC<CodePanelProps> = ({
         }}
       >
         <div className="segmented" style={{ padding: 1 }}>
-          {(["model.py", "preprocess.py", "train.py"] as const).map((ft) => (
+          {(target === "pytorch" ? (["model.py", "preprocess.py", "train.py"] as const) : (["model.py"] as const)).map((ft) => (
             <button
               key={ft}
               className={fileTab === ft ? "active" : ""}
               style={{ padding: "2px 7px", fontSize: 11 }}
               onClick={() => setFileTab(ft)}
             >
-              <FileCode2 size={11} /> {ft}
+              <FileCode2 size={11} /> {ft === "model.py" && target !== "pytorch" ? `model_${target}.py` : ft}
             </button>
           ))}
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           {ladderPassed !== null && (
-            <span className={`badge ${ladderPassed ? "" : ""}`} style={{ color: ladderPassed ? "var(--success)" : "var(--warn)" }}>
+            <span className="badge" style={{ color: ladderPassed ? "var(--success)" : "var(--warn)" }}>
               {ladderPassed ? <ShieldCheck size={11} /> : <ShieldAlert size={11} />}
-              {ladderReport?.highest_passed_tier}
+              {ladderReport?.target ?? "pytorch"}: {ladderReport?.highest_passed_tier}
+              {ladderReport?.tier_cap ? ` / ${ladderReport.tier_cap}` : ""}
             </span>
           )}
-          <button className="btn" style={{ height: 22, padding: "0 7px", fontSize: 11 }} onClick={copySource}>
+          <button className="btn" style={{ height: 22, padding: "0 7px", fontSize: 11 }} onClick={copySource} aria-label="Copy emitted source code">
             {copied ? <Check size={11} /> : <Copy size={11} />}
           </button>
         </div>

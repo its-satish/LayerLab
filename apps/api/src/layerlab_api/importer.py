@@ -11,6 +11,8 @@ import shutil
 import struct
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,9 +27,11 @@ from torch import nn
 from .codegen import emit_pytorch_module
 from .engine import IncrementalShapeEngine
 from .engine.dim import format_shape
-from .templates import build_task_card
+from .model_zoo import MODEL_ZOO_CATALOG
+from .templates import TEMPLATES, build_task_card
 
 MAX_IMPORT_BYTES = 512 * 1024 * 1024  # 512 MiB default file cap (FR-M08-11)
+MAX_REMOTE_DOWNLOAD_BYTES = 1536 * 1024 * 1024  # 1.5 GiB cap for large pretrained checkpoints
 MAX_ZIP_ENTRIES = 128
 MAX_ZIP_RATIO = 20.0
 MAX_ZIP_UNCOMPRESSED = 256 * 1024 * 1024
@@ -256,26 +260,49 @@ def _infer_node_stage_key(node: dict[str, Any]) -> str | None:
         return "Classifier / Head"
 
     prov = node.get("provenance") or {}
-    mod_path = str(prov.get("module_path") or node.get("label") or "").strip()
+    mod_path = str(prov.get("module_path") or node.get("label") or node.get("id") or "").strip()
     if mod_path:
-        # Match patterns like stages.0, downsample_layers.1, layer2, encoder.layer.3, blocks.4, features.0
-        m = re.search(
-            r"(?:^|\.)((?:downsample_layers|stages|stage|layers|layer|features|encoder\.layer|decoder\.layer|blocks|block|h)\.\d+|layer\d+)(?:\.|$)",
+        # 1. Explicit outer stage markers first (supports both dot and underscore, e.g. stages_0, layer2, s1_b0)
+        m_stage = re.search(
+            r"(?:^|[._])((?:stages|stage|downsample_layers|encoder\.layer|decoder\.layer|layers|layer|features)[._]\d+|layer\d+)(?:[._]|$)",
             mod_path,
             re.IGNORECASE,
         )
-        if m:
-            raw = m.group(1)
-            parts = raw.replace("layer", "layer.").replace("..", ".").split(".")
+        if m_stage:
+            raw = m_stage.group(1)
+            norm = re.sub(r"[._]+", ".", raw)
+            norm = re.sub(r"^(layer)(\d+)$", r"\1.\2", norm, flags=re.IGNORECASE)
+            parts = norm.split(".")
             if len(parts) >= 2 and parts[-1].isdigit():
-                prefix = parts[0].replace("downsample_layers", "stage").replace("stages", "stage").replace("blocks", "block")
+                prefix = (
+                    parts[0]
+                    .lower()
+                    .replace("downsample_layers", "stage")
+                    .replace("stages", "stage")
+                    .replace("layers", "layer")
+                )
                 return f"{prefix.title()} {parts[-1]}"
-            return raw.replace(".", " ").title()
-        # Fallback: first token like stem / backbone / classifier / head / neck
-        head_tok = mod_path.split(".")[0].lower()
-        if any(k in head_tok for k in ("stem", "patch", "embed")):
+            return raw.replace(".", " ").replace("_", " ").title()
+
+        # 2. Compact stage+block IDs such as s1_b0_c1 -> Stage 1
+        m_compact = re.search(r"(?:^|[._])s(\d+)_b\d+(?:[._]|$)", mod_path, re.IGNORECASE)
+        if m_compact:
+            return f"Stage {m_compact.group(1)}"
+
+        # 3. Generic transformer/residual blocks (blocks.0, block_3, h.2)
+        m_block = re.search(r"(?:^|[._])((?:blocks|block|h)[._]\d+)(?:[._]|$)", mod_path, re.IGNORECASE)
+        if m_block:
+            raw = m_block.group(1)
+            parts = re.sub(r"[._]+", ".", raw).split(".")
+            if len(parts) >= 2 and parts[-1].isdigit():
+                idx = int(parts[-1])
+                return f"Stage {1 + idx // 3}"
+
+        # 4. Stem / embeddings / classifier heads anywhere cleanly tokenized
+        low = mod_path.lower()
+        if re.search(r"(?:^|[._])(stem|patch_embed|embeddings?|conv1)(?:[._\d]|$)", low) and "layer" not in low:
             return "Stem / Input"
-        if any(k in head_tok for k in ("head", "fc", "classifier")):
+        if re.search(r"(?:^|[._])(head|fc|classifier|avgpool)(?:[._\d]|$)", low):
             return "Classifier / Head"
     return None
 
@@ -325,14 +352,18 @@ def structure_and_layout_graph(
     for idx, n in enumerate(topo):
         cid = str(n.get("catalog_id") or "")
         inferred = _infer_node_stage_key(n)
-        # Keep downsample transitions / view perms attached cleanly instead of creating tiny singleton groups
+        # Keep downsample transitions / view perms attached cleanly without letting Stem swallow the whole trunk
         if inferred is None:
-            if cur_label == "Classifier / Head" or cid in ("flatten", "global_avg_pool2d", "adaptive_avg_pool2d") and idx >= len(topo) - 3:
+            if cur_label == "Classifier / Head" or (
+                cid in ("flatten", "global_avg_pool2d", "adaptive_avg_pool2d") and idx >= len(topo) - 4
+            ):
                 inferred = "Classifier / Head"
-            elif cur_label is not None:
+            elif cur_label == "Stem / Input" and len(cur_group) < 6 and idx < 6:
+                inferred = "Stem / Input"
+            elif cur_label is not None and cur_label != "Stem / Input":
                 inferred = cur_label
             else:
-                inferred = "Stem / Input" if idx < 4 else f"Stage {1 + (idx // 8)}"
+                inferred = f"Stage {1 + (idx // 8)}"
 
         if inferred == cur_label and cur_group:
             cur_group.append(n)
@@ -357,17 +388,19 @@ def structure_and_layout_graph(
         else:
             merged.append((title, list(items)))
 
-    # Split overly large homogeneous buckets (> 14 nodes) into Stage Partitions so cards stay legible
+    # Split overly large homogeneous buckets (> 18 nodes) into Stage Partitions so cards stay legible & foldable
     final_stages: list[tuple[str, list[dict[str, Any]]]] = []
-    chunk_limit = max(max_cols * 2, 12)
+    chunk_limit = max(max_cols * 3, 18)
     for title, items in merged:
-        if len(items) <= chunk_limit or title in ("Stem / Input", "Classifier / Head"):
+        is_edge_stage = title in ("Stem / Input", "Classifier / Head") and len(items) <= 8
+        if len(items) <= chunk_limit or is_edge_stage:
             final_stages.append((title, items))
         else:
+            base_title = "Stage" if title == "Stem / Input" else title
             part_count = math.ceil(len(items) / chunk_limit)
             for p_i in range(part_count):
                 sub = items[p_i * chunk_limit : (p_i + 1) * chunk_limit]
-                final_stages.append((f"{title} ({p_i + 1}/{part_count})", sub))
+                final_stages.append((f"{base_title} ({p_i + 1}/{part_count})", sub))
 
     # Assign clean multi-row coordinates & build collapsible frames
     x_start = 80.0
@@ -378,7 +411,7 @@ def structure_and_layout_graph(
 
     pos_by_id: dict[str, dict[str, float]] = {}
     frames: list[dict[str, Any]] = []
-    should_collapse_trunk = collapse_large and len(topo) > 36
+    should_collapse_trunk = collapse_large and len(topo) > 24
 
     for s_idx, (title, items) in enumerate(final_stages):
         n_rows = max(1, math.ceil(len(items) / max_cols))
@@ -389,7 +422,7 @@ def structure_and_layout_graph(
                 "x": round(x_start + c * col_step, 1),
                 "y": round(y_cursor + r * row_step, 1),
             }
-        is_trunk = title not in ("Stem / Input", "Classifier / Head") and len(items) >= 3
+        is_trunk = title not in ("Stem / Input", "Classifier / Head") and len(items) >= 2
         if len(items) >= 2:
             frames.append(
                 {
@@ -1103,83 +1136,98 @@ def build_reference_module(family: str, config: dict[str, Any] | None = None) ->
     raise ValueError(f"Unsupported reference family: {family}")
 
 
-MODEL_ZOO_CATALOG: list[dict[str, Any]] = [
-    {
-        "model_id": "torchvision/resnet50",
-        "name": "ResNet-50 (ImageNet-1K)",
-        "source_format": "timm_torchvision",
-        "family": "resnet",
-        "variant": "resnet50",
-        "task": "image_classification",
-        "fidelity_tier": "exact",
-        "license": "BSD-3-Clause",
-        "params_estimate": 25_557_032,
-        "input_shape": ["B", 3, 224, 224],
-        "input_layout": "NCHW",
-        "description": "Canonical 50-layer ResNet bottleneck architecture with pretrained safetensors & exact round-trip.",
-        "config": {"model_type": "resnet", "variant": "resnet50", "num_classes": 1000, "image_size": 224, "license": "BSD-3-Clause"},
-    },
-    {
-        "model_id": "hf/resnet-18",
-        "name": "ResNet-18 (HF Safetensors)",
-        "source_format": "hf_safetensors",
-        "family": "resnet",
-        "variant": "resnet18",
-        "task": "image_classification",
-        "fidelity_tier": "exact",
-        "license": "Apache-2.0",
-        "params_estimate": 11_689_512,
-        "input_shape": ["B", 3, 224, 224],
-        "input_layout": "NCHW",
-        "description": "Lightweight 18-layer ResNet HF bundle with exact weight map & round-trip verification.",
-        "config": {"model_type": "resnet", "variant": "resnet18", "num_classes": 1000, "image_size": 224, "license": "Apache-2.0"},
-    },
-    {
-        "model_id": "hf/vit-tiny-patch16-224",
-        "name": "ViT-Tiny Patch16-224",
-        "source_format": "hf_safetensors",
-        "family": "vit",
-        "variant": "vit_tiny",
-        "task": "image_classification",
-        "fidelity_tier": "exact",
-        "license": "Apache-2.0",
-        "params_estimate": 2_900_000,
-        "input_shape": ["B", 3, 224, 224],
-        "input_layout": "NCHW",
-        "description": "Vision Transformer (4 blocks, 192d, 3 heads) with [CLS] token and learned positional embeddings.",
-        "config": {"model_type": "vit", "num_hidden_layers": 4, "hidden_size": 192, "num_attention_heads": 3, "patch_size": 16, "image_size": 224, "num_classes": 1000, "license": "Apache-2.0"},
-    },
-    {
-        "model_id": "hf/bert-tiny-classifier",
-        "name": "BERT-Tiny Sequence Classifier",
-        "source_format": "hf_safetensors",
-        "family": "bert",
-        "variant": "bert_tiny",
-        "task": "text_classification",
-        "fidelity_tier": "exact",
-        "license": "MIT",
-        "params_estimate": 4_386_000,
-        "input_shape": ["B", 128],
-        "input_layout": "BTD",
-        "description": "Compact Transformer sequence encoder ready for LoRA Q/V/O adaptation or head replacement.",
-        "config": {"model_type": "bert", "num_hidden_layers": 2, "hidden_size": 128, "num_attention_heads": 4, "vocab_size": 30522, "seq_len": 128, "num_classes": 4, "license": "MIT"},
-    },
-    {
-        "model_id": "hf/mlp-tabular-classifier",
-        "name": "Tabular DeepMLP Pretrained",
-        "source_format": "hf_safetensors",
-        "family": "mlp",
-        "variant": "mlp_base",
-        "task": "tabular_classification",
-        "fidelity_tier": "exact",
-        "license": "MIT",
-        "params_estimate": 13_100,
-        "input_shape": ["B", 32],
-        "input_layout": "BD",
-        "description": "Pretrained tabular encoder (32->128->64->classes) supporting LoRA Linear adapters.",
-        "config": {"model_type": "mlp", "in_features": 32, "hidden_dims": [128, 64], "num_classes": 4, "license": "MIT"},
-    },
-]
+def _build_structural_zoo_graph(
+    zoo_spec: dict[str, Any],
+    *,
+    num_classes: int | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Build a valid structural LayerLab CIG + dataset draft for any Zoo family."""
+    family = str(zoo_spec["family"])
+    variant = str(zoo_spec.get("variant", family))
+    in_shape = list(zoo_spec.get("input_shape", ["B", 3, 224, 224]))
+    in_layout = str(zoo_spec.get("input_layout", "NCHW"))
+    task = str(zoo_spec.get("task", "image_classification"))
+    target_c = int(num_classes or (1 if "regression" in task else 10))
+    if family == "cnn_cls":
+        img_sz = int(in_shape[2]) if len(in_shape) >= 4 else 224
+        res_variant = "resnet50" if any(k in variant for k in ("50", "101", "152", "resnext", "nfnet")) else "resnet18"
+        graph, draft, _ = _build_resnet_cig(variant=res_variant, num_classes=target_c, input_size=img_sz)
+        draft["name"] = zoo_spec["name"]
+        return graph, draft
+
+    if family == "vit_struct":
+        img_sz = int(in_shape[2]) if len(in_shape) >= 4 else 224
+        layers = 6 if any(k in variant for k in ("base", "large", "uni", "virchow", "gigapath", "conch")) else 4
+        graph, draft, _ = _build_vit_cig(
+            num_layers=layers,
+            embed_dim=192,
+            num_heads=3,
+            patch_size=16,
+            input_size=img_sz,
+            num_classes=target_c,
+        )
+        draft["name"] = zoo_spec["name"]
+        return graph, draft
+
+    tpl_key = {
+        "cnn_seg": "seg_conv_transpose",
+        "detector": "detection_head_cnn",
+        "timeseries": "bilstm_text" if "classification" in task else "tabular_regressor",
+        "autoencoder": "seg_conv_transpose",
+    }.get(family, "resnet_block")
+
+    if family == "timeseries" and in_layout == "BTD":
+        seq_len = int(in_shape[1]) if len(in_shape) >= 2 else 64
+        feat_d = int(in_shape[2]) if len(in_shape) >= 3 else 8
+        out_cid = "head_text_classification" if "classification" in task else "head_tabular_regression"
+        out_params = {"num_classes": target_c, "pooling": "mean"} if "classification" in task else {"out_features": 1}
+        nodes = [
+            _mk_node("in_1", "input_sequence", 40, 180, {"seq_len": seq_len, "is_token_ids": False, "embed_dim": feat_d}, "Series Input"),
+            _mk_node("proj", "linear", 280, 180, {"out_features": 64}, "Patch / Feature Proj"),
+            _mk_node("ln1", "layer_norm", 510, 180, {}, "LayerNorm 1"),
+            _mk_node("attn", "self_attention", 740, 180, {"num_heads": 4, "dropout": 0.1}, "Temporal Attn"),
+            _mk_node("ln2", "layer_norm", 970, 180, {}, "LayerNorm 2"),
+            _mk_node("head", out_cid, 1210, 180, out_params, "Forecast Head" if "regression" in task else "Classifier Head"),
+        ]
+        if "regression" in task:
+            nodes.insert(5, _mk_node("pool_tr", "transpose", 1090, 180, {"dim0": 1, "dim1": 2}, "Transpose BDT"))
+            nodes.insert(6, _mk_node("flat_t", "flatten", 1210, 180, {"start_dim": 1, "end_dim": -1}, "Flatten"))
+            nodes[7]["position"] = {"x": 1440.0, "y": 180.0}
+        edges = [_mk_edge(f"e_{i+1}", nodes[i]["id"], "out", nodes[i + 1]["id"], "in") for i in range(len(nodes) - 1)]
+        draft = {
+            "dataset_id": f"ds_zoo_{variant}",
+            "name": zoo_spec["name"],
+            "modality": "tabular",
+            "task": task,
+            "input_layout": "BTD",
+            "input_shape": ["B", seq_len, feat_d],
+            "num_classes": target_c,
+            "class_names": [f"class_{i}" for i in range(max(1, target_c))],
+            "split_strategy": "chronological",
+            "split_ratios": [0.7, 0.15, 0.15],
+            "is_provisional": True,
+        }
+        return {"nodes": nodes, "edges": edges, "frames": []}, draft
+
+    tpl = TEMPLATES[tpl_key]
+    graph = json.loads(json.dumps(tpl["graph"]))
+    draft = json.loads(json.dumps(tpl["dataset_draft"]))
+    img_sz = int(in_shape[2]) if len(in_shape) >= 4 else 128
+    for n in graph["nodes"]:
+        if n["catalog_id"] == "input_image":
+            n["arch_params"]["channels"] = 3
+            n["arch_params"]["height"] = img_sz
+            n["arch_params"]["width"] = img_sz
+        elif n["catalog_id"].startswith("head_") and "num_classes" in n["arch_params"]:
+            n["arch_params"]["num_classes"] = target_c
+    draft["name"] = zoo_spec["name"]
+    draft["task"] = task
+    draft["modality"] = "image" if in_layout == "NCHW" else draft.get("modality", "image")
+    draft["input_layout"] = in_layout
+    draft["input_shape"] = ["B", 3, img_sz, img_sz] if in_layout == "NCHW" else in_shape
+    draft["num_classes"] = target_c
+    draft["is_provisional"] = True
+    return graph, draft
 
 
 class ModelCacheManager:
@@ -1225,7 +1273,7 @@ class ModelCacheManager:
         idx = self._read_index()
         eff_offline = bool(idx.get("offline_mode", True)) if offline_mode is None else offline_mode
         existing = idx.get("entries", {}).get(model_id)
-        if existing and Path(existing["weights_path"]).exists():
+        if existing and existing.get("weights_path") and Path(existing["weights_path"]).exists():
             return existing
 
         zoo_spec = next((m for m in MODEL_ZOO_CATALOG if m["model_id"] == model_id), None)
@@ -1234,7 +1282,32 @@ class ModelCacheManager:
                 raise ValueError(f"Offline mode active: remote model '{model_id}' is not present in local cache.")
             raise ValueError(f"Unknown model '{model_id}'; supply local config.json + .safetensors or enable local Zoo.")
 
-        # Local canonical zoo models materialize deterministically without network access
+        if zoo_spec.get("fidelity_tier") != "exact":
+            if eff_offline and zoo_spec.get("availability") != "architecture_template":
+                raise ValueError(
+                    f"Weights for '{zoo_spec['name']}' are not cached locally yet. Click 'Download Weights' first."
+                )
+            safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", model_id)
+            mdir = self.cache_dir / safe_slug
+            mdir.mkdir(parents=True, exist_ok=True)
+            cfg_path = mdir / "config.json"
+            cfg_bytes = json.dumps(zoo_spec["config"], indent=2).encode("utf-8")
+            cfg_path.write_bytes(cfg_bytes)
+            return {
+                "model_id": model_id,
+                "source_format": zoo_spec["source_format"],
+                "family": zoo_spec["family"],
+                "license": zoo_spec["license"],
+                "fidelity_tier": zoo_spec["fidelity_tier"],
+                "config_path": str(cfg_path),
+                "weights_path": None,
+                "sha256": "",
+                "size_bytes": len(cfg_bytes),
+                "params_count": int(zoo_spec.get("params_estimate", 0)),
+                "cached_at": _now_iso(),
+            }
+
+        # Local canonical exact-roundtrip zoo models materialize deterministically without network access
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", model_id)
         mdir = self.cache_dir / safe_slug
         mdir.mkdir(parents=True, exist_ok=True)
@@ -1247,7 +1320,6 @@ class ModelCacheManager:
             for name, p in ref_mod.named_parameters():
                 if p.is_floating_point() and "bias" not in name and "pos" not in name and "cls" not in name:
                     nn.init.normal_(p, mean=0.0, std=0.02)
-            # Forward dummy batch once so BatchNorm running stats differ from 0/1 slightly
             ref_mod.train()
             if zoo_spec["input_layout"] == "BTD":
                 _ = ref_mod(torch.randint(0, 100, (2, 16)))
@@ -1281,6 +1353,138 @@ class ModelCacheManager:
         self._write_index(idx)
         return entry
 
+    def download_zoo_weights(
+        self,
+        model_id: str,
+        *,
+        hf_token: str | None = None,
+        prefer_remote: bool = True,
+        force: bool = False,
+    ) -> dict[str, Any]:
+        """Download & store model weights into local cache on demand."""
+        zoo_spec = next((m for m in MODEL_ZOO_CATALOG if m["model_id"] == model_id), None)
+        if zoo_spec is None:
+            raise ValueError(f"Model '{model_id}' is not registered in the LayerLab model catalog.")
+        if zoo_spec.get("availability") == "architecture_template":
+            raise ValueError(f"'{zoo_spec['name']}' is an architecture starter template; click 'Use Architecture' to load it directly.")
+        if zoo_spec.get("availability") == "gated_hf" and not (hf_token and hf_token.strip()):
+            raise ValueError(
+                f"'{zoo_spec['name']}' ({zoo_spec.get('hf_repo')}) is a gated HuggingFace repo. Accept the model license on HuggingFace and provide an HF Token to download."
+            )
+
+        if not force:
+            existing = self.get_entry(model_id)
+            if existing and existing.get("weights_path") and Path(existing["weights_path"]).exists():
+                return {**existing, "already_cached": True}
+
+        if force:
+            self.prune_entry(model_id)
+
+        is_exact = zoo_spec.get("fidelity_tier") == "exact"
+        if is_exact:
+            entry = self.ensure_zoo_cached(model_id, offline_mode=True)
+            idx = self._read_index()
+            entry = dict(idx["entries"][model_id])
+            entry.setdefault("weight_source", "local_reference")
+            entry["already_cached"] = False
+        else:
+            safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", model_id)
+            mdir = self.cache_dir / safe_slug
+            mdir.mkdir(parents=True, exist_ok=True)
+            cfg_path = mdir / "config.json"
+            cfg_bytes = json.dumps(zoo_spec["config"], indent=2).encode("utf-8")
+            cfg_path.write_bytes(cfg_bytes)
+            idx = self._read_index()
+            entry = {
+                "model_id": model_id,
+                "source_format": zoo_spec["source_format"],
+                "family": zoo_spec["family"],
+                "license": zoo_spec["license"],
+                "fidelity_tier": zoo_spec["fidelity_tier"],
+                "config_path": str(cfg_path),
+                "weights_path": "",
+                "sha256": "",
+                "size_bytes": len(cfg_bytes),
+                "params_count": int(zoo_spec.get("params_estimate", 0)),
+                "cached_at": _now_iso(),
+                "weight_source": "remote_hub",
+                "already_cached": False,
+            }
+
+        weights_url = zoo_spec.get("weights_url")
+        if prefer_remote and weights_url:
+            mdir = Path(entry["config_path"]).parent
+            ext = Path(weights_url.split("?")[0]).suffix or ".bin"
+            target_name = f"remote_model{ext}" if is_exact else f"model_weights{ext}"
+            dl_path = mdir / target_name
+            headers = {"User-Agent": "LayerLab-Studio/1.0"}
+            if hf_token and hf_token.strip():
+                headers["Authorization"] = f"Bearer {hf_token.strip()}"
+            try:
+                req = urllib.request.Request(weights_url, headers=headers)
+                h = hashlib.sha256()
+                total_dl = 0
+                first_chunk = b""
+                with urllib.request.urlopen(req, timeout=45) as resp, dl_path.open("wb") as out_f:
+                    while True:
+                        chunk = resp.read(512 * 1024)
+                        if not chunk:
+                            break
+                        total_dl += len(chunk)
+                        if total_dl > MAX_REMOTE_DOWNLOAD_BYTES:
+                            raise ImportSecurityError("SEC-SIZE", "Remote weight download exceeds 1.5 GiB safety cap")
+                        if not first_chunk:
+                            first_chunk = chunk[:64]
+                        h.update(chunk)
+                        out_f.write(chunk)
+                if ext == ".safetensors":
+                    validate_safetensors_bytes(dl_path.read_bytes())
+                elif ext in (".bin", ".pt", ".pth", ".ckpt") and not first_chunk.startswith(b"PK") and total_dl < 64:
+                    raise ImportSecurityError("SEC-CORRUPT", "Downloaded checkpoint header is invalid or HTML error page")
+                dl_sha = h.hexdigest()
+                if is_exact:
+                    entry["remote_weights_path"] = str(dl_path)
+                    entry["remote_sha256"] = dl_sha
+                    entry["size_bytes"] = int(entry.get("size_bytes", 0)) + total_dl
+                else:
+                    entry["weights_path"] = str(dl_path)
+                    entry["sha256"] = dl_sha
+                    entry["size_bytes"] = int(entry.get("size_bytes", 0)) + total_dl
+                entry["source_url"] = weights_url
+                entry["weight_source"] = "remote_hub"
+                entry.pop("remote_fallback_reason", None)
+            except (urllib.error.URLError, TimeoutError, OSError, ImportSecurityError) as exc:
+                if dl_path.exists():
+                    dl_path.unlink(missing_ok=True)
+                if not is_exact:
+                    raise ValueError(f"Download failed for '{zoo_spec['name']}': {exc}") from exc
+                entry["weight_source"] = "local_reference"
+                entry["remote_fallback_reason"] = str(exc)
+
+        idx.setdefault("entries", {})[model_id] = entry
+        self._write_index(idx)
+        return entry
+
+    def clear_cache(self) -> dict[str, Any]:
+        """Delete all cached model weights from local disk and clear index entries."""
+        idx = self._read_index()
+        entries = idx.get("entries", {})
+        cleared_count = len(entries)
+        freed_bytes = 0
+        for entry in entries.values():
+            freed_bytes += int(entry.get("size_bytes", 0) or 0)
+            wp = Path(entry.get("weights_path", ""))
+            if wp.parent.exists() and wp.parent != self.cache_dir:
+                shutil.rmtree(wp.parent, ignore_errors=True)
+        for child in self.cache_dir.iterdir():
+            if child.name == "cache_index.json":
+                continue
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+        idx["entries"] = {}
+        self._write_index(idx)
+        return {"cleared": True, "cleared_count": cleared_count, "freed_bytes": freed_bytes}
+
     def verify_integrity(self, model_id: str) -> dict[str, Any]:
         entry = self.get_entry(model_id)
         if not entry:
@@ -1288,9 +1492,13 @@ class ModelCacheManager:
         wp = Path(entry["weights_path"])
         if not wp.exists():
             return {"model_id": model_id, "valid": False, "reason": "Missing cached weights file"}
-        raw = wp.read_bytes()
-        actual_sha = hashlib.sha256(raw).hexdigest()
-        validate_safetensors_bytes(raw)
+        h = hashlib.sha256()
+        with wp.open("rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        actual_sha = h.hexdigest()
+        if wp.suffix == ".safetensors":
+            validate_safetensors_bytes(wp.read_bytes())
         ok = actual_sha == entry["sha256"]
         return {"model_id": model_id, "valid": ok, "expected_sha256": entry["sha256"], "actual_sha256": actual_sha}
 
@@ -1299,9 +1507,9 @@ class ModelCacheManager:
         entry = idx.get("entries", {}).pop(model_id, None)
         if not entry:
             return False
-        wp = Path(entry["weights_path"])
-        if wp.parent.exists() and wp.parent != self.cache_dir:
-            shutil.rmtree(wp.parent, ignore_errors=True)
+        cfg_p = Path(entry.get("config_path", "") or entry.get("weights_path", ""))
+        if cfg_p.parent.exists() and cfg_p.parent != self.cache_dir:
+            shutil.rmtree(cfg_p.parent, ignore_errors=True)
         self._write_index(idx)
         return True
 
@@ -1314,11 +1522,25 @@ class ModelCacheManager:
             cached = entries.get(item["model_id"])
             if offline_only and not cached:
                 continue
-            if q and q not in item["name"].lower() and q not in item["model_id"].lower() and q not in item["family"].lower():
+            hay = " ".join(
+                [
+                    item["name"],
+                    item["model_id"],
+                    item.get("family_group", ""),
+                    item["family"],
+                    item.get("category", ""),
+                    item.get("specialty_domain", ""),
+                    item["task"],
+                ]
+            ).lower()
+            if q and q not in hay:
                 continue
             out.append({
                 "model_id": item["model_id"],
                 "name": item["name"],
+                "category": item.get("category", "classification"),
+                "family_group": item.get("family_group", item["family"]),
+                "specialty_domain": item.get("specialty_domain", "General"),
                 "source_format": item["source_format"],
                 "family": item["family"],
                 "task": item["task"],
@@ -1327,8 +1549,16 @@ class ModelCacheManager:
                 "params_estimate": item["params_estimate"],
                 "input_shape": item["input_shape"],
                 "input_layout": item["input_layout"],
+                "availability": item.get("availability", "direct_download"),
+                "download_format": item.get("download_format", "safetensors"),
+                "repo_url": item.get("repo_url"),
+                "hf_repo": item.get("hf_repo"),
+                "weights_url": item.get("weights_url"),
                 "cached": cached is not None,
                 "cache_sha256": cached["sha256"] if cached else None,
+                "size_bytes": int(cached.get("size_bytes", 0)) if cached else 0,
+                "cached_at": cached.get("cached_at") if cached else None,
+                "weight_source": cached.get("weight_source") if cached else None,
                 "description": item["description"],
             })
         return out
@@ -2116,23 +2346,33 @@ def import_zoo_model(
             num_classes=num_classes,
         )
     else:
-        raise ValueError(f"Unsupported model family: {family}")
+        zoo_spec = next((m for m in MODEL_ZOO_CATALOG if m["model_id"] == model_id), None)
+        if zoo_spec is None:
+            raise ValueError(f"Unsupported model family: {family}")
+        graph, draft = _build_structural_zoo_graph(
+            zoo_spec,
+            num_classes=int(target_num_classes or zoo_spec["config"].get("num_classes", 10)),
+        )
 
     task_card = build_task_card(draft)
     emitted = emit_pytorch_module(graph, task_card=task_card)
-    ref_state = safetensors_load_file(cache_entry["weights_path"], device="cpu")
-    src_to_dst, weight_map = _reference_to_emitted_mapping(family, ref_state, emitted["ir"])
-
+    is_exact = cache_entry.get("fidelity_tier") == "exact"
+    src_to_dst: dict[str, str] = {}
+    weight_map: list[dict[str, Any]] = []
     roundtrip_report = None
-    if run_roundtrip:
-        roundtrip_report = verify_roundtrip_equivalence(
-            graph=graph,
-            task_card=task_card,
-            family=family,
-            config=cfg,
-            weights_path=Path(cache_entry["weights_path"]),
-            src_to_dst=src_to_dst,
-        )
+
+    if is_exact and cache_entry.get("weights_path") and Path(cache_entry["weights_path"]).exists():
+        ref_state = safetensors_load_file(cache_entry["weights_path"], device="cpu")
+        src_to_dst, weight_map = _reference_to_emitted_mapping(family, ref_state, emitted["ir"])
+        if run_roundtrip:
+            roundtrip_report = verify_roundtrip_equivalence(
+                graph=graph,
+                task_card=task_card,
+                family=family,
+                config=cfg,
+                weights_path=Path(cache_entry["weights_path"]),
+                src_to_dst=src_to_dst,
+            )
 
     head_proposal = None
     if adapt_head:
@@ -2145,12 +2385,16 @@ def import_zoo_model(
             graph = adapted["graph"]
             weight_map = adapted["weight_map"]
             head_proposal = adapted["proposal"]
-            # Remove discarded head keys from weight map loading dict
             head_nid = head_proposal["detected_node_id"]
             src_to_dst = {sk: dk for sk, dk in src_to_dst.items() if not any(dk.startswith(f"{w['target_attr']}.") for w in weight_map if w["node_id"] == head_nid)}
 
     eval_res = IncrementalShapeEngine().evaluate(graph, task_card)
-    if roundtrip_report and not roundtrip_report.get("passed", False):
+    if not is_exact:
+        ckpt = cache_entry.get("weights_path")
+        warnings = [
+            f"Structural CIG imported for {model_id}" + (f" with cached checkpoint ({Path(ckpt).name})." if ckpt else " (architecture starter)."),
+        ]
+    elif roundtrip_report and not roundtrip_report.get("passed", False):
         warnings = [f"Round-trip proof failed ({roundtrip_report.get('error')}); 'weights_preserved' is False."]
     elif roundtrip_report is None:
         warnings = ["Round-trip verification skipped; run verification before claiming weight preservation."]

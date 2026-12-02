@@ -302,7 +302,21 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                 key={n.id}
                 role="treeitem"
                 aria-selected={isSel}
+                aria-label={`${idx + 1}. ${n.label || desc?.name || n.catalog_id}, output ${outSpec ? formatShape(outSpec.dims) : "unconnected"}, status ${nr?.status ?? "valid"}`}
                 onClick={() => onSelect([n.id])}
+                onKeyDown={(e) => {
+                  const prevNode = topoNodes[idx - 1];
+                  const nextNode = topoNodes[idx + 1];
+                  if (e.key === "ArrowDown" && nextNode) {
+                    e.preventDefault();
+                    onSelect([nextNode.id]);
+                    (e.currentTarget.nextElementSibling as HTMLElement | null)?.focus();
+                  } else if (e.key === "ArrowUp" && prevNode) {
+                    e.preventDefault();
+                    onSelect([prevNode.id]);
+                    (e.currentTarget.previousElementSibling as HTMLElement | null)?.focus();
+                  }
+                }}
                 style={{
                   width: "100%",
                   textAlign: "left",
@@ -327,11 +341,17 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                     {outSpec ? formatShape(outSpec.dims) : "unconnected"}
                   </div>
                 </div>
-                {nr?.status === "error" ? (
-                  <AlertCircle size={14} color="var(--error)" />
-                ) : (
-                  <CheckCircle2 size={14} color="var(--success)" />
-                )}
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10 }} className="mono">
+                  {nr?.status === "error" ? (
+                    <>
+                      <AlertCircle size={13} color="var(--error)" /> ERR
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 size={13} color="var(--success)" /> OK
+                    </>
+                  )}
+                </span>
               </button>
             );
           })}

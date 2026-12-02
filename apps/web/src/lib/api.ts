@@ -18,6 +18,34 @@ import type {
   WeightMapEntry,
 } from "@layerlab/protocol";
 
+export type ZooCatalogModel = ModelZooEntry & {
+  category?: string;
+  family_group?: string;
+  specialty_domain?: string;
+  availability?: "direct_download" | "gated_hf" | "architecture_template";
+  download_format?: string;
+  repo_url?: string | null;
+  hf_repo?: string | null;
+  weights_url?: string | null;
+  size_bytes?: number;
+  cached_at?: string | null;
+  weight_source?: string | null;
+};
+
+export interface CacheEntryRecord {
+  model_id: string;
+  source_format: string;
+  family: string;
+  license: string;
+  fidelity_tier: string;
+  sha256: string;
+  size_bytes: number;
+  params_count: number;
+  cached_at: string;
+  weight_source?: string;
+  source_url?: string;
+}
+
 export interface ProjectSummary {
   id: string;
   name: string;
@@ -28,10 +56,20 @@ export interface ProjectSummary {
   updated_at: string;
 }
 
+export interface ProjectLockInfo {
+  project_id: string;
+  user_id: string;
+  display_name: string;
+  lease_expires_at: number;
+  heartbeat_at: number;
+}
+
 export interface ProjectRecord {
   id: string;
   name: string;
   owner_id: string;
+  acl?: Record<string, "owner" | "editor" | "viewer">;
+  lock?: ProjectLockInfo | null;
   current_version_id: string;
   has_uncommitted_autosave: boolean;
   dataset_id: string | null;
@@ -39,6 +77,7 @@ export interface ProjectRecord {
   dataset_draft: DatasetDraft | null;
   task_card: TaskCard | null;
   import_provenance?: (ImportProvenance & { weight_key_map?: Record<string, string> }) | null;
+  copilot_audit_opt_out?: boolean;
   graph: GraphDocument;
   versions: Array<{
     id: string;
@@ -343,8 +382,12 @@ export interface L3ValidationReport {
   errors: Array<{ node_id: string | null; error: string }>;
 }
 
+export type CodegenTarget = "pytorch" | "keras" | "flax";
+
 export interface ValidationLadderReport {
   graph_hash: string;
+  target?: CodegenTarget;
+  tier_cap?: string;
   target_tier: string;
   highest_passed_tier: string;
   passed: boolean;
@@ -397,6 +440,7 @@ export interface ValidationLadderReport {
 }
 
 export interface CodeEmitResponse {
+  target?: CodegenTarget;
   class_name: string;
   code: string;
   preprocess_code: string;
@@ -405,13 +449,180 @@ export interface CodeEmitResponse {
   ir: Record<string, unknown>;
 }
 
+export type CopilotPreset =
+  | "explain_block"
+  | "why_invalid"
+  | "convert_target"
+  | "suggest_next_layers"
+  | "draft_training_script";
+
+export interface CopilotCitation {
+  source_id: string;
+  title: string;
+  excerpt: string;
+  score: number;
+}
+
+export interface CopilotPatchProposal {
+  patch: Array<{ op: "add" | "remove" | "replace" | "move"; path: string; value?: unknown; from?: string }>;
+  valid: boolean;
+  errors: Array<{ code?: string; node_id?: string | null; message: string }>;
+  rationale: string;
+}
+
+export interface CopilotChatResponse {
+  mode: "llm_connected" | "offline_deterministic" | "blocked_injection";
+  llm_configured: boolean;
+  blocked?: boolean;
+  setup_guidance?: string | null;
+  reply: string;
+  tools_used: Array<{ tool: string; args: Record<string, unknown>; output: unknown }>;
+  citations: CopilotCitation[];
+  patch_proposal: CopilotPatchProposal | null;
+  audit_id: number | null;
+}
+
+export interface CopilotAuditRecord {
+  id: number;
+  user_id: string;
+  project_id: string;
+  preset: string | null;
+  prompt: string;
+  response_summary: string;
+  tools_used: Array<{ tool: string; args: Record<string, unknown>; output: unknown }>;
+  patch: CopilotPatchProposal["patch"] | null;
+  accepted: boolean | null;
+  created_at: string;
+}
+
+export interface UserStorageStats {
+  used_bytes: number;
+  dataset_bytes: number;
+  artifact_bytes: number;
+  workspace_bytes: number;
+  quota_bytes: number;
+}
+
+export interface UserProfile {
+  id: string;
+  email: string;
+  display_name: string;
+  role: string;
+  quota_bytes: number;
+  concurrency_limit: number;
+  is_active: boolean;
+  created_at: string;
+  storage?: UserStorageStats;
+  isolation_policy?: string;
+}
+
+export interface QueueJobRecord {
+  id: string;
+  run_id: string;
+  project_id: string;
+  user_id: string;
+  display_name?: string;
+  state: string;
+  priority: number;
+  vram_req_mb: number;
+  device: string;
+  concurrency_limit?: number;
+  enqueued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface RunComparisonResponse {
+  baseline_run_id: string;
+  run_count: number;
+  config_diffs: Array<{ key: string; values: Record<string, unknown> }>;
+  metric_rows: Array<{
+    run_id: string;
+    project_id: string;
+    status: string;
+    device: string;
+    epochs_logged: number;
+    best_val_loss: number | null;
+    headline_name: string;
+    headline_metric: number | null;
+    delta_vs_baseline: number;
+    ci_95: [number, number] | null;
+    created_at: string;
+  }>;
+  curves: Array<{
+    run_id: string;
+    status: string;
+    points: Array<{
+      epoch: number;
+      step: number;
+      train_loss: number;
+      val_loss: number;
+      val_metric: number;
+      lr: number;
+    }>;
+  }>;
+}
+
+export interface AuditEntry {
+  id: number;
+  user_id: string | null;
+  action: string;
+  target: string;
+  ip: string | null;
+  ts: string;
+  detail: Record<string, unknown>;
+}
+
+export interface AdminSettingsRecord {
+  llm_endpoint: string;
+  llm_model: string;
+  llm_api_key_configured: boolean;
+  llm_api_key_masked: string | null;
+  copilot_context_window?: number;
+  copilot_temperature?: number;
+  default_quota_bytes: number;
+  default_concurrency_limit: number;
+  cache_dir: string;
+  isolation_policy: string;
+}
+
+export interface IsolationHardeningSpec {
+  tier: string;
+  enforced_controls: string[];
+  os_account_template: {
+    linux_rootless_podman: string;
+    windows_service_sid: string;
+    migration_steps: string[];
+  };
+  residual_risk: string;
+}
+
+function getCookie(name: string): string | null {
+  const m = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+let authTokenMemory: string | null = null;
+export function setAuthToken(tok: string | null): void {
+  authTokenMemory = tok;
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const csrf = getCookie("layerlab_csrf");
+  const hdrs: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(init?.headers as Record<string, string> | undefined),
+  };
+  if (authTokenMemory && !hdrs.Authorization) {
+    hdrs.Authorization = `Bearer ${authTokenMemory}`;
+  }
+  if (csrf && !hdrs["X-CSRF-Token"]) {
+    hdrs["X-CSRF-Token"] = csrf;
+  }
   const res = await fetch(url, {
     ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
+    credentials: "include",
+    headers: hdrs,
   });
   if (!res.ok) {
     const text = await res.text();
@@ -467,6 +678,7 @@ export const api = {
     max_tier?: "L1" | "L2" | "L3" | "L4" | "L5" | "L6";
     smoke_steps?: number;
     lora_config?: LoRAConfig | null;
+    target?: CodegenTarget;
   }) =>
     req<ValidationLadderReport>("/api/validate/ladder", {
       method: "POST",
@@ -474,6 +686,7 @@ export const api = {
     }),
   emitCode: (body: {
     project_name: string;
+    target?: CodegenTarget;
     graph: GraphDocument;
     task_card: TaskCard | null;
     dataset_draft?: DatasetDraft | null;
@@ -485,17 +698,36 @@ export const api = {
     }),
   diffCode: (body: {
     previous_code: string;
+    target?: CodegenTarget;
     project_name: string;
     graph: GraphDocument;
     task_card: TaskCard | null;
   }) =>
-    req<{ current_code: string; diff: string }>("/api/codegen/diff", {
+    req<{ target?: CodegenTarget; current_code: string; diff: string }>("/api/codegen/diff", {
       method: "POST",
       body: JSON.stringify(body),
     }),
   exportBundleBlob: async (projectId: string, runId?: string | null): Promise<Blob> => {
     const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
     const res = await fetch(`/api/projects/${projectId}/export-bundle${qs}`, { method: "POST" });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`${res.status}: ${txt}`);
+    }
+    return await res.blob();
+  },
+  exportOnnxBlob: async (projectId: string, runId?: string | null): Promise<Blob> => {
+    const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const res = await fetch(`/api/projects/${projectId}/export-onnx${qs}`, { method: "POST" });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(`${res.status}: ${txt}`);
+    }
+    return await res.blob();
+  },
+  exportHtmlBlob: async (projectId: string, runId?: string | null): Promise<Blob> => {
+    const qs = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
+    const res = await fetch(`/api/projects/${projectId}/export-html${qs}`, { method: "POST" });
     if (!res.ok) {
       const txt = await res.text();
       throw new Error(`${res.status}: ${txt}`);
@@ -639,8 +871,9 @@ export const api = {
   }) => req<GhostCommitResponse>("/api/suggestions/commit", { method: "POST", body: JSON.stringify(body) }),
 
   // Phase 5: M08 Pretrained Import, Zoo Cache, Head Adaptation & Fine-Tuning Presets
+  // Phase 5: M08 Pretrained Import, Zoo Cache, Head Adaptation & LoRA Presets
   listZoo: (q = "", offlineOnly = false) =>
-    req<{ settings: { offline_mode: boolean; cache_dir: string }; models: ModelZooEntry[] }>(
+    req<{ settings: { offline_mode: boolean; cache_dir: string }; models: ZooCatalogModel[] }>(
       `/api/import/zoo?q=${encodeURIComponent(q)}&offline_only=${offlineOnly}`
     ),
   autoLayoutGraph: (graph: GraphDocument, collapseLarge = true, maxCols = 6) =>
@@ -649,13 +882,21 @@ export const api = {
       body: JSON.stringify(graph),
     }),
   getCache: () =>
-    req<{ settings: { offline_mode: boolean; cache_dir: string }; entries: Array<{ model_id: string; source_format: string; family: string; license: string; fidelity_tier: string; sha256: string; size_bytes: number; params_count: number; cached_at: string }> }>(
+    req<{ settings: { offline_mode: boolean; cache_dir: string }; total_size_bytes?: number; entries: CacheEntryRecord[] }>(
       "/api/import/cache"
     ),
   updateCacheSettings: (offline_mode: boolean) =>
     req<{ offline_mode: boolean; cache_dir: string }>("/api/import/cache/settings", {
       method: "PATCH",
       body: JSON.stringify({ offline_mode }),
+    }),
+  downloadCacheModel: (modelId: string, opts?: { hf_token?: string; prefer_remote?: boolean; force?: boolean }) =>
+    req<{
+      downloaded: boolean;
+      entry: CacheEntryRecord & { already_cached?: boolean; remote_fallback_reason?: string };
+    }>(`/api/import/cache/${encodeURIComponent(modelId)}/download`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? { prefer_remote: true, force: false }),
     }),
   verifyCache: (modelId: string) =>
     req<{ model_id: string; valid: boolean; expected_sha256?: string; actual_sha256?: string; reason?: string }>(
@@ -664,6 +905,8 @@ export const api = {
     ),
   pruneCache: (modelId: string) =>
     req<{ deleted: boolean; model_id: string }>(`/api/import/cache/${encodeURIComponent(modelId)}`, { method: "DELETE" }),
+  clearAllCache: () =>
+    req<{ cleared: boolean; cleared_count: number; freed_bytes: number }>("/api/import/cache", { method: "DELETE" }),
   importZoo: (body: {
     model_id: string;
     offline_mode?: boolean;
@@ -741,6 +984,151 @@ export const api = {
       "/api/finetune/apply-preset",
       { method: "POST", body: JSON.stringify(body) }
     ),
+  listAudit: (params?: { action?: string; user_id?: string; limit?: number }) => {
+    const sp = new URLSearchParams();
+    if (params?.action) sp.set("action", params.action);
+    if (params?.user_id) sp.set("user_id", params.user_id);
+    if (params?.limit) sp.set("limit", String(params.limit));
+    const qs = sp.toString();
+    return req<AuditEntry[]>(`/api/admin/audit${qs ? `?${qs}` : ""}`);
+  },
+  getAdminSettings: () => req<AdminSettingsRecord>("/api/admin/settings"),
+  updateAdminSettings: (body: {
+    llm_endpoint?: string;
+    llm_model?: string;
+    llm_api_key?: string;
+    copilot_context_window?: number;
+    copilot_temperature?: number;
+    default_quota_bytes?: number;
+    default_concurrency_limit?: number;
+  }) =>
+    req<AdminSettingsRecord>("/api/admin/settings", { method: "PATCH", body: JSON.stringify(body) }),
+  getIsolationHardening: () => req<IsolationHardeningSpec>("/api/admin/isolation-hardening"),
+  copilotTools: () => req<{ tools: Array<{ name: string; description: string }> }>("/api/copilot/tools"),
+  copilotTestConnection: (body?: { llm_endpoint?: string; llm_model?: string; llm_api_key?: string }) =>
+    req<{ ok: boolean; endpoint?: string; model?: string; status_code?: number; latency_ms?: number; models?: string[]; error?: string }>(
+      "/api/copilot/test-connection",
+      { method: "POST", body: JSON.stringify(body ?? {}) }
+    ),
+  copilotChat: (body: {
+    project_id?: string | null;
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    dataset_draft?: DatasetDraft | null;
+    prompt: string;
+    preset?: CopilotPreset | null;
+    selected_node_id?: string | null;
+    target?: CodegenTarget;
+    offline_only?: boolean;
+    pasted_excerpt?: string | null;
+  }) => req<CopilotChatResponse>("/api/copilot/chat", { method: "POST", body: JSON.stringify(body) }),
+  copilotStream: async (
+    body: {
+      project_id?: string | null;
+      graph: GraphDocument;
+      task_card: TaskCard | null;
+      dataset_draft?: DatasetDraft | null;
+      prompt: string;
+      preset?: CopilotPreset | null;
+      selected_node_id?: string | null;
+      target?: CodegenTarget;
+      offline_only?: boolean;
+      pasted_excerpt?: string | null;
+    },
+    signal: AbortSignal,
+    onEvent: (ev: { event: string; data: unknown }) => void
+  ): Promise<void> => {
+    const hdrs: Record<string, string> = { "Content-Type": "application/json" };
+    const csrf = getCookie("layerlab_csrf");
+    if (csrf) hdrs["X-CSRF-Token"] = csrf;
+    if (authTokenMemory) hdrs["Authorization"] = `Bearer ${authTokenMemory}`;
+    const res = await fetch("/api/copilot/stream", {
+      method: "POST",
+      headers: hdrs,
+      credentials: "include",
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      throw new Error(`${res.status}: ${await res.text()}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let idx = buffer.indexOf("\n\n");
+      while (idx !== -1) {
+        const block = buffer.slice(0, idx);
+        buffer = buffer.slice(idx + 2);
+        let evName = "message";
+        let evData = "";
+        for (const line of block.split("\n")) {
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) evData += line.slice(5).trim();
+        }
+        if (evData) {
+          try {
+            onEvent({ event: evName, data: JSON.parse(evData) });
+          } catch {
+            onEvent({ event: evName, data: evData });
+          }
+        }
+        idx = buffer.indexOf("\n\n");
+      }
+    }
+  },
+  copilotApplyPatch: (body: {
+    project_id?: string | null;
+    graph: GraphDocument;
+    task_card: TaskCard | null;
+    patch: CopilotPatchProposal["patch"];
+    audit_id?: number | null;
+  }) =>
+    req<{ accepted: boolean; graph: GraphDocument; eval: unknown }>("/api/copilot/patch/apply", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  copilotAudit: (projectId?: string) =>
+    req<CopilotAuditRecord[]>(`/api/copilot/audit${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`),
+  clearCopilotAudit: (projectId?: string) =>
+    req<{ deleted: number }>(`/api/copilot/audit${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ""}`, {
+      method: "DELETE",
+    }),
+  setProjectCopilotOptOut: (projectId: string, optOut: boolean) =>
+    req<{ project_id: string; copilot_audit_opt_out: boolean }>(`/api/projects/${projectId}/copilot-opt-out`, {
+      method: "PATCH",
+      body: JSON.stringify({ opt_out: optOut }),
+    }),
+  runGc: () => req<{ removed: string[]; removed_count: number; reclaimed_bytes: number }>("/api/admin/gc", { method: "POST" }),
+  getMe: () => req<UserProfile>("/api/auth/me"),
+  loginUser: (body: { email: string; password: string }) =>
+    req<{ user: UserProfile; access_token: string; csrf_token: string }>("/api/auth/login", { method: "POST", body: JSON.stringify(body) }),
+  registerUser: (body: { email: string; display_name: string; password: string; role?: "admin" | "member" }) =>
+    req<{ user: UserProfile; access_token: string; csrf_token: string }>("/api/auth/register", { method: "POST", body: JSON.stringify(body) }),
+  logoutUser: () => req<{ logged_out: boolean }>("/api/auth/logout", { method: "POST" }),
+  listUsers: () => req<UserProfile[]>("/api/users"),
+  updateUser: (userId: string, body: { quota_bytes?: number; concurrency_limit?: number; role?: string; is_active?: boolean }) =>
+    req<UserProfile>(`/api/users/${userId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  shareProject: (projectId: string, userId: string, role: "owner" | "editor" | "viewer" | null) =>
+    req<ProjectRecord>(`/api/projects/${projectId}/share`, { method: "POST", body: JSON.stringify({ user_id: userId, role }) }),
+  acquireProjectLock: (projectId: string) =>
+    req<{ locked: boolean; lock: ProjectLockInfo }>(`/api/projects/${projectId}/lock/acquire`, { method: "POST" }),
+  heartbeatProjectLock: (projectId: string) =>
+    req<{ locked: boolean; lock: ProjectLockInfo }>(`/api/projects/${projectId}/lock/heartbeat`, { method: "POST" }),
+  releaseProjectLock: (projectId: string) =>
+    req<{ released: boolean }>(`/api/projects/${projectId}/lock`, { method: "DELETE" }),
+  forkProject: (projectId: string, name?: string) =>
+    req<ProjectRecord>(`/api/projects/${projectId}/fork`, { method: "POST", body: JSON.stringify({ name }) }),
+  listQueue: () => req<QueueJobRecord[]>("/api/queue"),
+  setQueuePriority: (jobId: string, priority: number) =>
+    req<QueueJobRecord>(`/api/queue/${jobId}/priority`, { method: "POST", body: JSON.stringify({ priority }) }),
+  compareRuns: (runIds: string[]) =>
+    req<RunComparisonResponse>("/api/runs/compare", { method: "POST", body: JSON.stringify({ run_ids: runIds }) }),
+  exportComparisonUrl: (runIds: string[], format: "markdown" | "json") =>
+    `/api/runs/compare/export?run_ids=${encodeURIComponent(runIds.join(","))}&format=${format}`,
   probePropagation: (body: {
     graph: GraphDocument;
     task_card: TaskCard | null;

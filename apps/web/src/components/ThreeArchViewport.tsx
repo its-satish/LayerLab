@@ -791,8 +791,8 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
         for (const s of slabsRef.current) {
           const isSel = selectedSetRef.current.has(s.nodeId);
           const isHov = hoveredRef.current === s.nodeId;
-          // Show labels on selected, hovered, errors, or up to first 16 slabs to avoid clutter
-          if (!isSel && !isHov && s.status !== "error" && slabsRef.current.length > 18) continue;
+          // Show labels on composite folded stages, selected, hovered, errors, or up to 18 slabs
+          if (!s.isComposite && !isSel && !isHov && s.status !== "error" && slabsRef.current.length > 18) continue;
           projVec.set(s.center.x, s.center.y + s.scale.y * 0.5 + 0.25, s.center.z);
           projVec.project(camera);
           const visible = projVec.z < 1 && projVec.z > -1;
@@ -839,8 +839,9 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
     sceneApiRef.current?.rebuild();
   }, [slabs, displayEdges, evalResult, selectedIds, propPhase, propActiveNodeId, propNodeHealth]);
 
-  // Auto-fit camera whenever layout mode, node count, or collapsed stage count changes
-  const fitSignature = `${slabs.length}:${collapsedCount}:${layoutMode}`;
+  // Auto-fit camera whenever layout mode, node count, or frame structure/fold changes
+  const framesSig = graph.frames.map((f) => `${f.id}:${f.collapsed ? 1 : 0}:${f.node_ids.length}`).join(",");
+  const fitSignature = `${slabs.length}:${collapsedCount}:${layoutMode}:${framesSig}`;
   const lastFitSigRef = useRef<string>(fitSignature);
   useEffect(() => {
     if (lastFitSigRef.current === fitSignature) return;

@@ -16,6 +16,8 @@ import {
   api,
   type BaselineCandidate,
   type CodeEmitResponse,
+  type CodegenTarget,
+  type CopilotPreset,
   type DatasetRecord,
   type DiagnosticsReport,
   type EvalReport,
@@ -26,6 +28,7 @@ import {
   type RunConfig,
   type RunRecord,
   type TemplateSummary,
+  type UserProfile,
   type ValidationLadderReport,
 } from "./lib/api";
 import { ShapeWorkerClient } from "./lib/shapeWorkerClient";
@@ -44,14 +47,17 @@ import { DagCanvas2D } from "./components/DagCanvas2D";
 import { ThreeArchViewport } from "./components/ThreeArchViewport";
 import { LeftSidebar, type RailTab } from "./components/LeftSidebar";
 import { InspectorPanel, type RightPanelTab } from "./components/InspectorPanel";
+import type { CopilotPresetTrigger } from "./components/CopilotPanel";
 import { BottomDrawer, type BottomDrawerTab } from "./components/BottomDrawer";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { BaselinesModal } from "./components/BaselinesModal";
 import { PretrainedImportModal } from "./components/PretrainedImportModal";
 import { DatasetPreviewModal } from "./components/DatasetPreviewModal";
+import { WorkspaceAdminModal } from "./components/WorkspaceAdminModal";
 import {
   AlertCircle,
   Blocks,
+  Bot,
   Box,
   CheckCircle2,
   Code2,
@@ -61,11 +67,14 @@ import {
   Download,
   FolderKanban,
   GitBranch,
+  GitFork,
   ListTree,
+  Lock,
   Moon,
   PanelRight,
   Redo2,
   Save,
+  Shield,
   Sun,
   Undo2,
   Wand2,
@@ -90,6 +99,8 @@ export const App: React.FC = () => {
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [catalog, setCatalog] = useState<LayerDescriptor[]>([]);
   const [diagnostics, setDiagnostics] = useState<DiagnosticsReport | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [securityModalOpen, setSecurityModalOpen] = useState(false);
 
   const [graph, setGraph] = useState<GraphDocument>({ nodes: [], edges: [], frames: [] });
   const [evalResult, setEvalResult] = useState<GraphEvalResult | null>(null);
@@ -100,8 +111,11 @@ export const App: React.FC = () => {
 
   const [emittedCode, setEmittedCode] = useState<CodeEmitResponse | null>(null);
   const [codeLoading, setCodeLoading] = useState(false);
+  const [codegenTarget, setCodegenTarget] = useState<CodegenTarget>("pytorch");
   const [baselineCode, setBaselineCode] = useState<string>("");
   const [diffText, setDiffText] = useState<string>("");
+  const [pendingCopilotTrigger, setPendingCopilotTrigger] = useState<CopilotPresetTrigger | null>(null);
+  const [ariaAnnouncement, setAriaAnnouncement] = useState<string>("");
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [railTab, setRailTab] = useState<RailTab>("catalog");
@@ -110,7 +124,14 @@ export const App: React.FC = () => {
   const [rightTab, setRightTab] = useState<RightPanelTab>("inspector");
   const [viewMode, setViewMode] = useState<ViewMode>(() => (window.innerWidth < 900 ? "2d" : "split"));
   const [theme, setTheme] = useState<"dark" | "light">(resolveInitialTheme);
-  const [density, setDensity] = useState<"comfortable" | "compact">("comfortable");
+  const [density, setDensity] = useState<"comfortable" | "compact">(() => {
+    try {
+      const saved = localStorage.getItem("layerlab-density");
+      return saved === "compact" ? "compact" : "comfortable";
+    } catch {
+      return "comfortable";
+    }
+  });
   const [autosaveStatus, setAutosaveStatus] = useState<"saved" | "saving" | "idle">("idle");
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -342,6 +363,7 @@ export const App: React.FC = () => {
     document.documentElement.setAttribute("data-density", density);
     try {
       localStorage.setItem("layerlab-theme", theme);
+      localStorage.setItem("layerlab-density", density);
     } catch {
       // ignore storage errors
     }
@@ -372,6 +394,7 @@ export const App: React.FC = () => {
       try {
         const res = await api.emitCode({
           project_name: activeProject?.name ?? "LayerLab Architecture",
+          target: codegenTarget,
           graph,
           task_card: activeProject?.task_card ?? null,
           dataset_draft: activeProject?.dataset_draft ?? null,
@@ -385,6 +408,7 @@ export const App: React.FC = () => {
             void api
               .diffCode({
                 previous_code: base,
+                target: codegenTarget,
                 project_name: activeProject?.name ?? "LayerLab Architecture",
                 graph,
                 task_card: activeProject?.task_card ?? null,
@@ -407,23 +431,46 @@ export const App: React.FC = () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [graph, activeProject?.id, activeProject?.name, activeProject?.task_card, activeProject?.dataset_draft, loraConfig]);
+  }, [graph, codegenTarget, activeProject?.id, activeProject?.name, activeProject?.task_card, activeProject?.dataset_draft, loraConfig]);
 
   // Bootstrap initial data from FastAPI
+  const reloadWorkspaceForUser = useCallback(async () => {
+    const [me, projList, dsList] = await Promise.all([api.getMe(), api.listProjects(), api.listDatasets()]);
+    setCurrentUser(me);
+    setProjects(projList);
+    setDatasets(dsList);
+    if (projList[0]) {
+      const [full, projRuns] = await Promise.all([api.getProject(projList[0].id), api.listRuns(projList[0].id)]);
+      historyRef.current.clear();
+      workerRef.current?.reset();
+      setActiveProject(full);
+      setGraph(full.graph);
+      setRuns(projRuns);
+      setSelectedRunId(projRuns[0]?.id ?? null);
+    } else {
+      setActiveProject(null);
+      setGraph({ nodes: [], edges: [], frames: [] });
+      setRuns([]);
+      setSelectedRunId(null);
+    }
+  }, []);
+
   useEffect(() => {
     (async () => {
-      const [catRes, tplRes, projList, diagRes, dsList] = await Promise.all([
+      const [catRes, tplRes, projList, diagRes, dsList, me] = await Promise.all([
         api.catalog(),
         api.templates(),
         api.listProjects(),
         api.diagnostics(),
         api.listDatasets(),
+        api.getMe().catch(() => null),
       ]);
       setCatalog(catRes.layers);
       setTemplates(tplRes);
       setProjects(projList);
       setDiagnostics(diagRes);
       setDatasets(dsList);
+      if (me) setCurrentUser(me);
       if (projList[0]) {
         const [full, projRuns] = await Promise.all([api.getProject(projList[0].id), api.listRuns(projList[0].id)]);
         setActiveProject(full);
@@ -657,27 +704,34 @@ export const App: React.FC = () => {
       task_card: activeProject?.task_card ?? null,
     });
     setEvalResult(res.eval as GraphEvalResult);
+    setAriaAnnouncement(`L1 validation ${res.passed ? "passed" : "failed"}.`);
   }, [activeProject, graph]);
 
-  const handleRunLadderServer = useCallback(async (maxTier: "L5" | "L6" = "L5") => {
-    setLadderLoading(true);
-    try {
-      const rep = await api.validateLadder({
-        project_id: activeProject?.id,
-        version_id: activeProject?.current_version_id,
-        graph,
-        task_card: activeProject?.task_card ?? null,
-        dataset_draft: activeProject?.dataset_draft ?? null,
-        max_tier: maxTier,
-        smoke_steps: maxTier === "L6" ? 2 : undefined,
-        lora_config: loraConfig.enabled ? loraConfig : null,
-      });
-      setLadderReport(rep);
-      if (rep.l3) setL3Report(rep.l3);
-    } finally {
-      setLadderLoading(false);
-    }
-  }, [activeProject, graph, loraConfig]);
+  const handleRunLadderServer = useCallback(
+    async (maxTier: "L5" | "L6" = "L5", targetOverride?: CodegenTarget) => {
+      const tgt = targetOverride ?? codegenTarget;
+      setLadderLoading(true);
+      try {
+        const rep = await api.validateLadder({
+          project_id: activeProject?.id,
+          version_id: activeProject?.current_version_id,
+          graph,
+          task_card: activeProject?.task_card ?? null,
+          dataset_draft: activeProject?.dataset_draft ?? null,
+          max_tier: tgt === "pytorch" ? maxTier : "L4",
+          smoke_steps: tgt === "pytorch" && maxTier === "L6" ? 2 : undefined,
+          lora_config: tgt === "pytorch" && loraConfig.enabled ? loraConfig : null,
+          target: tgt,
+        });
+        setLadderReport(rep);
+        if (rep.l3) setL3Report(rep.l3);
+        setAriaAnnouncement(`${tgt} validation ${rep.passed ? "passed" : "stopped"} at ${rep.highest_passed_tier}.`);
+      } finally {
+        setLadderLoading(false);
+      }
+    },
+    [activeProject, codegenTarget, graph, loraConfig]
+  );
 
   const handleApplyFinetunePreset = useCallback(
     async (preset: FineTunePreset, freezeDepth: number) => {
@@ -702,12 +756,92 @@ export const App: React.FC = () => {
       a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}_export_v1.zip`;
       a.click();
       URL.revokeObjectURL(url);
+      setAriaAnnouncement("Export Bundle v1 downloaded.");
     } catch (err) {
       window.alert(`Export blocked: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setExportLoading(false);
     }
   }, [activeProject, graph, selectedRunId]);
+
+  const handleExportOnnx = useCallback(async () => {
+    if (!activeProject) return;
+    setExportLoading(true);
+    try {
+      await api.autosaveDraft(activeProject.current_version_id, {
+        graph,
+        dataset_draft: activeProject.dataset_draft,
+      });
+      const blob = await api.exportOnnxBlob(activeProject.id, selectedRunId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}.onnx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setAriaAnnouncement("ONNX model exported.");
+    } catch (err) {
+      window.alert(`ONNX Export blocked: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportLoading(false);
+    }
+  }, [activeProject, graph, selectedRunId]);
+
+  const handleExportHtml = useCallback(async () => {
+    if (!activeProject) return;
+    setExportLoading(true);
+    try {
+      await api.autosaveDraft(activeProject.current_version_id, {
+        graph,
+        dataset_draft: activeProject.dataset_draft,
+      });
+      const blob = await api.exportHtmlBlob(activeProject.id, selectedRunId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${activeProject.name.toLowerCase().replace(/\s+/g, "_")}_snapshot.html`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setAriaAnnouncement("Static HTML snapshot exported.");
+    } catch (err) {
+      window.alert(`HTML Snapshot failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setExportLoading(false);
+    }
+  }, [activeProject, graph, selectedRunId]);
+
+  const handleTriggerCopilotPreset = useCallback(
+    (preset: CopilotPreset, prompt: string, nodeId?: string | null) => {
+      setRightTab("copilot");
+      setRightOpen(true);
+      setPendingCopilotTrigger({
+        id: Date.now(),
+        preset,
+        prompt,
+        nodeId: nodeId ?? selectedIds[0] ?? null,
+        target: codegenTarget === "pytorch" ? "keras" : codegenTarget,
+      });
+    },
+    [codegenTarget, selectedIds]
+  );
+
+  const handleImportedProjectReady = useCallback(async (importedProj: ProjectRecord, summary: string) => {
+    const list = await api.listProjects();
+    setProjects(list);
+    historyRef.current.clear();
+    workerRef.current?.reset();
+    setActiveProject(importedProj);
+    setGraph(importedProj.graph);
+    setRuns([]);
+    setSelectedRunId(null);
+    setTestEvalReport(null);
+    setL3Report(null);
+    setLadderReport(null);
+    setBaselineCode("");
+    setDiffText("");
+    setSelectedIds(importedProj.graph.nodes[0] ? [importedProj.graph.nodes[0].id] : []);
+    setInteractionBanner({ kind: "info", message: summary });
+  }, []);
 
   const handleOpenBaselines = useCallback(async () => {
     if (!activeProject) return;
@@ -987,21 +1121,31 @@ export const App: React.FC = () => {
   }, [graph, commitGraphChange]);
 
   const handleToggleAllFrames = useCallback(async () => {
-    if (graph.frames.length === 0) {
+    const hasBrokenSingleStem =
+      graph.nodes.length >= 12 &&
+      (graph.frames.length === 0 ||
+        graph.frames.some((f) => f.title === "Stem / Input" && f.node_ids.length > 10) ||
+        graph.frames.filter((f) => f.node_ids.length >= 2).length <= 1);
+    if (hasBrokenSingleStem) {
       try {
         const structured = await api.autoLayoutGraph(graph, true, 6);
         commitGraphChange("Group & fold backbone stages", structured, false);
         return;
       } catch {
-        return;
+        // Fall through to local frame toggling if API unavailable
       }
     }
     const anyCollapsed = graph.frames.some((f) => f.collapsed);
-    const nextFrames = graph.frames.map((f) => {
-      if (anyCollapsed) return { ...f, collapsed: false };
-      const isTrunk = f.title !== "Stem / Input" && f.title !== "Classifier / Head" && f.node_ids.length >= 2;
-      return { ...f, collapsed: isTrunk };
-    });
+    const trunkFrames = graph.frames.filter(
+      (f) => f.title !== "Stem / Input" && f.title !== "Classifier / Head" && f.node_ids.length >= 2
+    );
+    const foldableIds = new Set(
+      (trunkFrames.length > 0 ? trunkFrames : graph.frames.filter((f) => f.node_ids.length >= 2)).map((f) => f.id)
+    );
+    const nextFrames = graph.frames.map((f) => ({
+      ...f,
+      collapsed: anyCollapsed ? false : foldableIds.has(f.id),
+    }));
     commitGraphChange(anyCollapsed ? "Expand all stages" : "Fold stages", { ...graph, frames: nextFrames }, false);
   }, [graph, commitGraphChange]);
 
@@ -1044,10 +1188,26 @@ export const App: React.FC = () => {
       { id: "v3d", label: "View: 3D Volumetric Architecture", run: () => setViewMode("3d") },
       {
         id: "code",
-        label: "Open Synced PyTorch Code Panel",
+        label: "Open Synced Code Panel (PyTorch / Keras / Flax)",
         run: () => {
           setRightTab("code");
           setRightOpen(true);
+        },
+      },
+      {
+        id: "copilot",
+        label: "Open AI Copilot Panel",
+        run: () => {
+          setRightTab("copilot");
+          setRightOpen(true);
+        },
+      },
+      {
+        id: "outline",
+        label: "Open Accessible Structural Outline",
+        run: () => {
+          setRailTab("outline");
+          setLeftOpen(true);
         },
       },
       {
@@ -1069,21 +1229,25 @@ export const App: React.FC = () => {
       },
       { id: "l1", label: "Validate L1 (Server Authoritative)", run: handleRunL1Server },
       { id: "ladder", label: "Run Validation Ladder (L1–L5)", run: () => handleRunLadderServer("L5") },
+      { id: "keras_val", label: "Validate Keras Target (L1–L4)", run: () => { setCodegenTarget("keras"); void handleRunLadderServer("L5", "keras"); } },
+      { id: "flax_val", label: "Validate Flax Target (L1–L4)", run: () => { setCodegenTarget("flax"); void handleRunLadderServer("L5", "flax"); } },
       { id: "l6", label: "Run Smoke Train Validation (L1–L6)", run: () => handleRunLadderServer("L6") },
       { id: "baselines", label: "Suggest Ranked Baselines (M05)", run: handleOpenBaselines },
-      { id: "export", label: "Export Runnable PyTorch Bundle v1 (.zip)", run: handleExportBundle },
+      { id: "export", label: "Export Runnable Bundle v1 (.zip + ONNX + HF + HTML)", run: handleExportBundle },
+      { id: "export_onnx", label: "Export Verified ONNX Model (.onnx)", run: handleExportOnnx },
+      { id: "export_html", label: "Export Offline Static HTML Snapshot (.html)", run: handleExportHtml },
       { id: "snap", label: "Save Version Snapshot", shortcut: "Ctrl+S", run: handleSnapshot },
       { id: "theme", label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`, run: () => setTheme((t) => (t === "dark" ? "light" : "dark")) },
       { id: "density", label: `Switch to ${density === "comfortable" ? "Compact" : "Comfortable"} Density`, run: () => setDensity((d) => (d === "comfortable" ? "compact" : "comfortable")) },
     ],
-    [graph, theme, density, commitGraphChange, handleRunL1Server, handleRunLadderServer, handleOpenBaselines, handleExportBundle, handleSnapshot]
+    [graph, selectedIds, theme, density, commitGraphChange, handleRunL1Server, handleRunLadderServer, handleOpenBaselines, handleExportBundle, handleExportOnnx, handleExportHtml, handleSnapshot, handleRequestGhosts]
   );
 
   // Global keyboard shortcuts (PRD §22.5)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+      const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPaletteOpen((p) => !p);
@@ -1100,6 +1264,15 @@ export const App: React.FC = () => {
       } else if (e.key === "Delete" && !inInput) {
         e.preventDefault();
         handleDeleteSelected();
+      } else if (e.key === "Enter" && !inInput && selectedIds.length > 0) {
+        setRightTab("inspector");
+        setRightOpen(true);
+      } else if ((e.key === "g" || e.key === "G") && !inInput && !e.ctrlKey && !e.metaKey && selectedIds.length > 0) {
+        e.preventDefault();
+        handleCreateFrame(selectedIds);
+      } else if ((e.key === "f" || e.key === "F") && !inInput && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        void handleAutoStructure();
       } else if (e.key === "/" && !inInput) {
         e.preventDefault();
         setRailTab("catalog");
@@ -1109,7 +1282,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleSnapshot, handleUndo, handleRedo, handleDuplicateSelected, handleDeleteSelected]);
+  }, [handleSnapshot, handleUndo, handleRedo, handleDuplicateSelected, handleDeleteSelected, handleCreateFrame, handleAutoStructure, selectedIds]);
 
   const selectedNode = useMemo(
     () => (selectedIds[0] ? graph.nodes.find((n) => n.id === selectedIds[0]) ?? null : null),
@@ -1120,6 +1293,9 @@ export const App: React.FC = () => {
 
   return (
     <div className="studio-shell">
+      <div className="sr-only" role="status" aria-live="polite">
+        {ariaAnnouncement}
+      </div>
       {/* Top Bar (Responsive across window sizes) */}
       <header className="topbar">
         <div className="topbar-group">
@@ -1173,21 +1349,7 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        <div className="topbar-group">
-          <div className="segmented" role="group" aria-label="Canvas View Mode">
-            <button className={viewMode === "2d" ? "active" : ""} onClick={() => setViewMode("2d")}>
-              <GitBranch size={13} /> 2D DAG
-            </button>
-            <button className={viewMode === "split" ? "active" : ""} onClick={() => setViewMode("split")}>
-              <Columns2 size={13} /> Split
-            </button>
-            <button className={viewMode === "3d" ? "active" : ""} onClick={() => setViewMode("3d")}>
-              <Box size={13} /> 3D Studio
-            </button>
-          </div>
-        </div>
-
-        <div className="topbar-group">
+        <div className="topbar-group topbar-right">
           <button className="btn btn-ghost" onClick={handleUndo} disabled={!historyRef.current.canUndo()} title="Undo (Ctrl+Z)">
             <Undo2 size={14} />
           </button>
@@ -1206,12 +1368,49 @@ export const App: React.FC = () => {
                 setRightOpen(true);
               }
             }}
-            title="Toggle Synced PyTorch Code Panel"
+            title="Toggle Synced Code Panel (PyTorch / Keras / Flax)"
           >
             <Code2 size={13} /> <span className="hide-md">Code</span>
           </button>
+          <button
+            className={`btn ${rightOpen && rightTab === "copilot" ? "btn-primary" : ""}`}
+            onClick={() => {
+              if (rightOpen && rightTab === "copilot") setRightOpen(false);
+              else {
+                setRightTab("copilot");
+                setRightOpen(true);
+              }
+            }}
+            title="Toggle AI Copilot"
+          >
+            <Bot size={13} /> <span className="hide-md">Copilot</span>
+          </button>
           <button className="btn" onClick={() => setPaletteOpen(true)} title="Command Palette (Ctrl+K)">
             <CommandIcon size={13} /> <span className="mono hide-md" style={{ fontSize: 10.5 }}>Ctrl+K</span>
+          </button>
+          {activeProject?.lock && currentUser && activeProject.lock.user_id !== currentUser.id && (
+            <button
+              className="btn"
+              style={{ color: "var(--warn)", borderColor: "var(--warn)", height: 26, fontSize: 11 }}
+              title={`Read-only: locked by ${activeProject.lock.display_name}. Click to fork into your workspace.`}
+              onClick={async () => {
+                const forked = await api.forkProject(activeProject.id);
+                setProjects(await api.listProjects());
+                setActiveProject(forked);
+                setGraph(forked.graph);
+              }}
+            >
+              <Lock size={11} /> Locked ({activeProject.lock.display_name}) · <GitFork size={11} /> Fork
+            </button>
+          )}
+          <button
+            className="btn"
+            style={{ height: 26, fontSize: 11 }}
+            onClick={() => setSecurityModalOpen(true)}
+            title="Account, Sharing & Locks, Training Queue, Quotas & Audit (P6)"
+          >
+            <Shield size={12} color="var(--cyan)" />
+            <span className="hide-md">{currentUser?.display_name ?? "Account"}</span>
           </button>
           <button
             className="btn btn-ghost"
@@ -1549,6 +1748,25 @@ export const App: React.FC = () => {
         )}
 
         <div className="center-stack">
+          <div className="canvas-viewbar">
+            <div className="segmented" role="group" aria-label="Canvas View Mode">
+              <button className={viewMode === "2d" ? "active" : ""} onClick={() => setViewMode("2d")}>
+                <GitBranch size={13} /> 2D DAG
+              </button>
+              <button className={viewMode === "split" ? "active" : ""} onClick={() => setViewMode("split")}>
+                <Columns2 size={13} /> Split
+              </button>
+              <button className={viewMode === "3d" ? "active" : ""} onClick={() => setViewMode("3d")}>
+                <Box size={13} /> 3D Studio
+              </button>
+            </div>
+            <span className="mono" style={{ fontSize: 11, color: "var(--text-lo)" }}>
+              {graph.nodes.length} layers · {graph.edges.length} edges
+              {graph.frames.length > 0
+                ? ` · ${graph.frames.length} stages (${graph.frames.filter((f) => f.collapsed).length} folded)`
+                : ""}
+            </span>
+          </div>
           <div className={`viewport-area ${viewMode === "split" ? "split-mode" : ""}`}>
             {(viewMode === "2d" || viewMode === "split") && (
               <div
@@ -1597,6 +1815,7 @@ export const App: React.FC = () => {
                   propPhase={propPhase}
                   propActiveNodeId={propActiveNodeId}
                   propNodeHealth={propNodeHealth}
+                  onTriggerCopilotPreset={handleTriggerCopilotPreset}
                 />
               </div>
             )}
@@ -1643,6 +1862,8 @@ export const App: React.FC = () => {
             onRunL1Server={handleRunL1Server}
             onRunLadderServer={handleRunLadderServer}
             onExportBundle={handleExportBundle}
+            onExportOnnx={handleExportOnnx}
+            onExportHtml={handleExportHtml}
             onSelectNode={(id) => setSelectedIds([id])}
             expanded={bottomExpanded}
             onToggleExpand={() => setBottomExpanded((e) => !e)}
@@ -1690,6 +1911,9 @@ export const App: React.FC = () => {
             taskCard={activeProject?.task_card ?? null}
             budget={budget}
             onChangeBudget={setBudget}
+            codegenTarget={codegenTarget}
+            onChangeCodegenTarget={setCodegenTarget}
+            onValidateTarget={(tgt) => void handleRunLadderServer("L5", tgt)}
             emittedCode={emittedCode}
             codeLoading={codeLoading}
             diffText={diffText}
@@ -1699,6 +1923,22 @@ export const App: React.FC = () => {
             onUpdateNotes={handleUpdateNotes}
             onAppendNextLayer={handleAppendNextLayer}
             onSuggestGhosts={(anchorNodeId) => void handleRequestGhosts({ kind: "node", node_id: anchorNodeId })}
+            projectId={activeProject?.id ?? null}
+            graph={graph}
+            auditOptOut={Boolean(activeProject?.copilot_audit_opt_out)}
+            onToggleAuditOptOut={async (next) => {
+              if (!activeProject) return;
+              await api.setProjectCopilotOptOut(activeProject.id, next);
+              setActiveProject({ ...activeProject, copilot_audit_opt_out: next });
+            }}
+            pendingCopilotTrigger={pendingCopilotTrigger}
+            onConsumeCopilotTrigger={() => setPendingCopilotTrigger(null)}
+            onTriggerCopilotPreset={handleTriggerCopilotPreset}
+            onApplyPatchedGraph={(nextGraph, label) => {
+              commitGraphChange(label, nextGraph, true);
+              setAriaAnnouncement(`Applied Copilot patch: ${label}`);
+            }}
+            onOpenSecuritySettings={() => setSecurityModalOpen(true)}
           />
           </>
         )}
@@ -1709,6 +1949,8 @@ export const App: React.FC = () => {
         open={baselinesOpen}
         candidates={baselines}
         loading={baselinesLoading}
+        activeTask={activeProject?.task_card?.task ?? activeProject?.dataset_draft?.task ?? null}
+        targetNumClasses={activeProject?.task_card?.num_classes ?? activeProject?.dataset_draft?.num_classes ?? 10}
         onClose={() => setBaselinesOpen(false)}
         onApplyBaseline={async (cand) => {
           if (!activeProject) return;
@@ -1725,29 +1967,27 @@ export const App: React.FC = () => {
           setLadderReport(null);
           setSelectedIds(updated.graph.nodes[0] ? [updated.graph.nodes[0].id] : []);
         }}
+        onImportedProject={handleImportedProjectReady}
       />
       <PretrainedImportModal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        onImportedProject={async (importedProj, summary) => {
-          const list = await api.listProjects();
-          setProjects(list);
-          historyRef.current.clear();
-          workerRef.current?.reset();
-          setActiveProject(importedProj);
-          setGraph(importedProj.graph);
-          setRuns([]);
-          setSelectedRunId(null);
-          setTestEvalReport(null);
-          setL3Report(null);
-          setLadderReport(null);
-          setBaselineCode("");
-          setDiffText("");
-          setSelectedIds(importedProj.graph.nodes[0] ? [importedProj.graph.nodes[0].id] : []);
-          setInteractionBanner({ kind: "info", message: summary });
-        }}
+        onImportedProject={handleImportedProjectReady}
       />
       <DatasetPreviewModal dataset={previewDataset} onClose={() => setPreviewDataset(null)} />
+      <WorkspaceAdminModal
+        open={securityModalOpen}
+        onClose={() => setSecurityModalOpen(false)}
+        currentUser={currentUser}
+        activeProject={activeProject}
+        onUserChanged={reloadWorkspaceForUser}
+        onProjectUpdated={(updated) => setActiveProject(updated)}
+        onSwitchToForked={async (forked) => {
+          setProjects(await api.listProjects());
+          setActiveProject(forked);
+          setGraph(forked.graph);
+        }}
+      />
     </div>
   );
 };

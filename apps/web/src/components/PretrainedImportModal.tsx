@@ -338,6 +338,23 @@ export const PretrainedImportModal: React.FC<PretrainedImportModalProps> = ({ op
 
           {tab === "cache" && (
             <div style={{ display: "grid", gap: 8 }}>
+              {cacheEntries.length > 0 && (
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "4px 2px" }}>
+                  <span className="mono" style={{ fontSize: 11, color: "var(--text-mid)" }}>
+                    {cacheEntries.length} cached model(s) · {(cacheEntries.reduce((a, b) => a + b.size_bytes, 0) / (1024 * 1024)).toFixed(2)} MiB
+                  </span>
+                  <button
+                    className="btn"
+                    style={{ height: 24, fontSize: 11, color: "var(--error)", borderColor: "var(--error)" }}
+                    onClick={async () => {
+                      await api.clearAllCache();
+                      await refreshZooAndCache();
+                    }}
+                  >
+                    <Trash2 size={11} /> Clear All Cache
+                  </button>
+                </div>
+              )}
               {cacheEntries.length === 0 ? (
                 <div style={{ fontSize: 12, color: "var(--text-lo)", padding: 12 }}>
                   Local model cache is empty. Import a model from the Model Zoo tab to materialize verified local weights.

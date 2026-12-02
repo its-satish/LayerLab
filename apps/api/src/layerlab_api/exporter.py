@@ -10,6 +10,12 @@ from typing import Any
 
 from .codegen import emit_preprocess_module, emit_pytorch_module, emit_train_module
 from .diagnostics import collect_diagnostics
+from .exporter_ext import (
+    build_hf_folder_files,
+    build_static_html_snapshot,
+    export_onnx_and_weights,
+    init_weights_safetensors,
+)
 from .validation import run_validation_ladder
 
 
@@ -288,6 +294,53 @@ def build_export_bundle(
         if run.get("eval_report"):
             raw_files["export/report/evaluation_report.json"] = json.dumps(run["eval_report"], indent=2).encode("utf-8")
 
+    # P7: Export ONNX (FR-M06-05 / FR-M13-03), HF Folder (FR-M13-04), and Static HTML Snapshot (FR-M13-07)
+    existing_weights = raw_files.get("export/weights/model.safetensors")
+    onnx_meta: dict[str, Any] = {"exported": False}
+    try:
+        onnx_res = export_onnx_and_weights(
+            project,
+            ladder=ladder,
+            emitted=emitted,
+            preprocess_py=preprocess_py,
+            run=run,
+            weights_bytes=existing_weights,
+            opset_version=17,
+        )
+        raw_files["export/onnx/model.onnx"] = onnx_res["onnx_bytes"]
+        existing_weights = onnx_res["weights_bytes"]
+        onnx_meta = {
+            "exported": True,
+            "opset_version": onnx_res["opset_version"],
+            "checker_passed": onnx_res["checker_passed"],
+            "shape_matched": onnx_res["shape_matched"],
+            "output_shapes": onnx_res["output_shapes"],
+        }
+    except (RuntimeError, ValueError, OSError, ImportError) as exc:
+        onnx_meta = {"exported": False, "error": str(exc)}
+        if existing_weights is None:
+            try:
+                existing_weights = init_weights_safetensors(emitted["code"], preprocess_py, run=run)
+            except (RuntimeError, ValueError, OSError, ImportError):
+                existing_weights = None
+
+    if existing_weights is not None:
+        hf_files = build_hf_folder_files(
+            project,
+            ir=ir,
+            emitted_code=emitted["code"],
+            weights_bytes=existing_weights,
+            imp_prov=imp_prov,
+        )
+        raw_files.update(hf_files)
+
+    raw_files["export/snapshot.html"] = build_static_html_snapshot(
+        project,
+        ladder=ladder,
+        run=run,
+        dataset=dataset,
+    ).encode("utf-8")
+
     manifest = {
         "bundle_version": "1.0.0",
         "project_id": project["id"],
@@ -300,6 +353,9 @@ def build_export_bundle(
         "seed": seed,
         "lora_enabled": lora_on,
         "lora_merged": lora_on and merge_on_export,
+        "onnx": onnx_meta,
+        "hf_exported": existing_weights is not None,
+        "html_snapshot": "export/snapshot.html",
         "source_provenance": {
             "model_id": imp_prov.get("model_id"),
             "source_format": imp_prov.get("source_format"),
@@ -324,3 +380,57 @@ def build_export_bundle(
             info = zipfile.ZipInfo(filename=path, date_time=(2026, 1, 1, 0, 0, 0))
             zf.writestr(info, data)
     return buf.getvalue(), manifest
+
+
+def build_project_onnx_export(
+    project: dict[str, Any],
+    run: dict[str, Any] | None = None,
+    dataset: dict[str, Any] | None = None,
+    opset_version: int = 17,
+) -> dict[str, Any]:
+    """Gate with L1-L5 then emit and verify pinned ONNX artifact (FR-M06-05 / FR-M13-03)."""
+    prep_contract = (dataset or {}).get("preprocess")
+    ladder = run_validation_ladder(
+        project["graph"],
+        project.get("task_card"),
+        dataset_draft=project.get("dataset_draft"),
+        max_tier="L5",
+        preprocess_contract=prep_contract,
+    )
+    if not ladder["passed"]:
+        raise ValueError(f"ONNX export blocked at {ladder['highest_passed_tier']}")
+    emitted = emit_pytorch_module(
+        project["graph"],
+        task_card=project.get("task_card"),
+        project_name=project.get("name", "LayerLab Architecture"),
+        eval_res=ladder["l1"]["eval"],
+    )
+    preprocess_py = emit_preprocess_module(
+        project.get("dataset_draft"),
+        project.get("task_card"),
+        emitted["ir"],
+        preprocess_contract=prep_contract,
+    )
+    return export_onnx_and_weights(
+        project,
+        ladder=ladder,
+        emitted=emitted,
+        preprocess_py=preprocess_py,
+        run=run,
+        opset_version=opset_version,
+    )
+
+
+def build_project_html_snapshot(
+    project: dict[str, Any],
+    run: dict[str, Any] | None = None,
+    dataset: dict[str, Any] | None = None,
+) -> str:
+    """Build static offline HTML snapshot from L1 static analysis + optional run metrics (FR-M13-07)."""
+    ladder = run_validation_ladder(
+        project["graph"],
+        project.get("task_card"),
+        dataset_draft=project.get("dataset_draft"),
+        max_tier="L1",
+    )
+    return build_static_html_snapshot(project, ladder=ladder, run=run, dataset=dataset)

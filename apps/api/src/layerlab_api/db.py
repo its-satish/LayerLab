@@ -52,19 +52,51 @@ class ProjectDatabase:
                     email TEXT UNIQUE NOT NULL,
                     display_name TEXT NOT NULL,
                     role TEXT NOT NULL,
+                    password_hash TEXT,
+                    quota_bytes INTEGER NOT NULL DEFAULT 10737418240,
+                    concurrency_limit INTEGER NOT NULL DEFAULT 1,
+                    is_active INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS refresh_tokens (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    expires_at REAL NOT NULL,
+                    revoked INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS projects (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     owner_id TEXT NOT NULL,
+                    acl_json TEXT NOT NULL DEFAULT '{}',
                     current_version_id TEXT,
                     dataset_draft_json TEXT,
                     task_card_json TEXT,
                     dataset_id TEXT,
                     dataset_profile_json TEXT,
+                    import_provenance_json TEXT,
+                    copilot_audit_opt_out INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS copilot_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    preset TEXT,
+                    prompt TEXT NOT NULL,
+                    response_summary TEXT NOT NULL,
+                    tools_json TEXT NOT NULL DEFAULT '[]',
+                    patch_json TEXT,
+                    accepted INTEGER,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS locks (
+                    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL,
+                    lease_expires_at REAL NOT NULL,
+                    heartbeat_at REAL NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS project_versions (
                     id TEXT PRIMARY KEY,
@@ -146,6 +178,33 @@ class ProjectDatabase:
                     notes TEXT NOT NULL DEFAULT '',
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS queue_jobs (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+                    user_id TEXT NOT NULL,
+                    state TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 0,
+                    vram_req_mb INTEGER NOT NULL DEFAULT 256,
+                    device TEXT NOT NULL,
+                    enqueued_at TEXT NOT NULL,
+                    started_at TEXT,
+                    finished_at TEXT
+                );
+                CREATE TABLE IF NOT EXISTS audit_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT,
+                    action TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    ip TEXT,
+                    ts TEXT NOT NULL,
+                    detail_json TEXT NOT NULL DEFAULT '{}'
+                );
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    encrypted INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
+                );
                 """
             )
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)").fetchall()}
@@ -155,8 +214,28 @@ class ProjectDatabase:
                 conn.execute("ALTER TABLE projects ADD COLUMN dataset_profile_json TEXT")
             if "import_provenance_json" not in cols:
                 conn.execute("ALTER TABLE projects ADD COLUMN import_provenance_json TEXT")
-            # Crash recovery (FR-M14-10): mark orphaned in-flight runs interrupted on startup
+            if "acl_json" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN acl_json TEXT NOT NULL DEFAULT '{}'")
+            if "copilot_audit_opt_out" not in cols:
+                conn.execute("ALTER TABLE projects ADD COLUMN copilot_audit_opt_out INTEGER NOT NULL DEFAULT 0")
+
+            u_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "password_hash" not in u_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN password_hash TEXT")
+            if "quota_bytes" not in u_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN quota_bytes INTEGER NOT NULL DEFAULT 10737418240")
+            if "concurrency_limit" not in u_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN concurrency_limit INTEGER NOT NULL DEFAULT 1")
+            if "is_active" not in u_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")
+
+            r_cols = {r["name"] for r in conn.execute("PRAGMA table_info(runs)").fetchall()}
+            if "owner_id" not in r_cols:
+                conn.execute("ALTER TABLE runs ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'user_local'")
+
+            # Crash recovery (FR-M14-10): mark orphaned in-flight runs & queue jobs interrupted on startup
             conn.execute("UPDATE runs SET status = 'interrupted' WHERE status IN ('running', 'queued')")
+            conn.execute("UPDATE queue_jobs SET state = 'interrupted' WHERE state IN ('running', 'queued')")
 
     def _seed_defaults(self) -> None:
         with self._conn() as conn:
@@ -181,6 +260,8 @@ class ProjectDatabase:
         template_id: str | None = None,
         dataset_draft: dict[str, Any] | None = None,
         explicit_graph: dict[str, Any] | None = None,
+        owner_id: str = "user_local",
+        acl: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         now = _now_iso()
         pid = f"proj_{uuid.uuid4().hex[:10]}"
@@ -192,13 +273,14 @@ class ProjectDatabase:
 
         conn.execute(
             """
-            INSERT INTO projects (id, name, owner_id, current_version_id, dataset_draft_json, task_card_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO projects (id, name, owner_id, acl_json, current_version_id, dataset_draft_json, task_card_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 pid,
                 name,
-                "user_local",
+                owner_id,
+                json.dumps(acl or {}),
                 vid,
                 json.dumps(draft) if draft else None,
                 json.dumps(task_card) if task_card else None,
@@ -225,10 +307,23 @@ class ProjectDatabase:
             (project_id,),
         ).fetchall()
         active_graph = json.loads(ver["draft_graph_json"] or ver["graph_json"]) if ver else {"nodes": [], "edges": [], "frames": []}
+        lock_row = conn.execute("SELECT * FROM locks WHERE project_id = ?", (project_id,)).fetchone()
+        lock_info = None
+        if lock_row and float(lock_row["lease_expires_at"]) > __import__("time").time():
+            u_row = conn.execute("SELECT display_name, email FROM users WHERE id = ?", (lock_row["user_id"],)).fetchone()
+            lock_info = {
+                "project_id": project_id,
+                "user_id": lock_row["user_id"],
+                "display_name": u_row["display_name"] if u_row else lock_row["user_id"],
+                "lease_expires_at": float(lock_row["lease_expires_at"]),
+                "heartbeat_at": float(lock_row["heartbeat_at"]),
+            }
         return {
             "id": row["id"],
             "name": row["name"],
             "owner_id": row["owner_id"],
+            "acl": json.loads(row["acl_json"]) if row["acl_json"] else {},
+            "lock": lock_info,
             "current_version_id": row["current_version_id"],
             "has_uncommitted_autosave": bool(ver and ver["draft_graph_json"] is not None),
             "dataset_id": row["dataset_id"],
@@ -236,6 +331,7 @@ class ProjectDatabase:
             "dataset_draft": json.loads(row["dataset_draft_json"]) if row["dataset_draft_json"] else None,
             "task_card": json.loads(row["task_card_json"]) if row["task_card_json"] else None,
             "import_provenance": json.loads(row["import_provenance_json"]) if row["import_provenance_json"] else None,
+            "copilot_audit_opt_out": bool(row["copilot_audit_opt_out"]) if "copilot_audit_opt_out" in set(row.keys()) else False,
             "graph": active_graph,
             "versions": [dict(v) for v in versions],
             "created_at": row["created_at"],
@@ -247,15 +343,20 @@ class ProjectDatabase:
             row = conn.execute("SELECT * FROM users WHERE id = 'user_local'").fetchone()
             return dict(row)
 
-    def list_projects(self) -> list[dict[str, Any]]:
+    def list_projects(self, user_id: str | None = None, is_admin: bool = True) -> list[dict[str, Any]]:
         with self._conn() as conn:
-            rows = conn.execute("SELECT id, name, current_version_id, dataset_draft_json, created_at, updated_at FROM projects ORDER BY updated_at DESC").fetchall()
+            rows = conn.execute("SELECT id, name, owner_id, acl_json, current_version_id, dataset_draft_json, created_at, updated_at FROM projects ORDER BY updated_at DESC").fetchall()
             out = []
             for r in rows:
+                acl = json.loads(r["acl_json"]) if r["acl_json"] else {}
+                if user_id and not is_admin and r["owner_id"] != user_id and user_id not in acl:
+                    continue
                 draft = json.loads(r["dataset_draft_json"]) if r["dataset_draft_json"] else None
                 out.append({
                     "id": r["id"],
                     "name": r["name"],
+                    "owner_id": r["owner_id"],
+                    "acl": acl,
                     "current_version_id": r["current_version_id"],
                     "task": draft["task"] if draft else None,
                     "modality": draft["modality"] if draft else None,
@@ -264,9 +365,15 @@ class ProjectDatabase:
                 })
             return out
 
-    def create_project(self, name: str, template_id: str | None = None, dataset_draft: dict[str, Any] | None = None) -> dict[str, Any]:
+    def create_project(
+        self,
+        name: str,
+        template_id: str | None = None,
+        dataset_draft: dict[str, Any] | None = None,
+        owner_id: str = "user_local",
+    ) -> dict[str, Any]:
         with self._conn() as conn:
-            return self._create_project_in_conn(conn, name, template_id, dataset_draft)
+            return self._create_project_in_conn(conn, name, template_id, dataset_draft, owner_id=owner_id)
 
     def create_imported_project(
         self,
@@ -274,9 +381,10 @@ class ProjectDatabase:
         graph: dict[str, Any],
         dataset_draft: dict[str, Any] | None,
         import_provenance: dict[str, Any],
+        owner_id: str = "user_local",
     ) -> dict[str, Any]:
         with self._conn() as conn:
-            proj = self._create_project_in_conn(conn, name, None, dataset_draft, explicit_graph=graph)
+            proj = self._create_project_in_conn(conn, name, None, dataset_draft, explicit_graph=graph, owner_id=owner_id)
             conn.execute(
                 "UPDATE projects SET import_provenance_json = ?, updated_at = ? WHERE id = ?",
                 (json.dumps(import_provenance), _now_iso(), proj["id"]),
@@ -381,7 +489,7 @@ class ProjectDatabase:
             "updated_at": proj["updated_at"],
         }
 
-    def import_layerlab_file(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def import_layerlab_file(self, payload: dict[str, Any], *, owner_id: str = "user_local") -> dict[str, Any]:
         migrated = migrate_project_payload(payload)
         with self._conn() as conn:
             return self._create_project_in_conn(
@@ -389,7 +497,15 @@ class ProjectDatabase:
                 name=f"{migrated['name']} (Imported)",
                 dataset_draft=migrated.get("dataset_draft"),
                 explicit_graph=migrated["graph"],
+                owner_id=owner_id,
             )
+
+    def get_project_by_version(self, version_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT project_id FROM project_versions WHERE id = ?", (version_id,)).fetchone()
+            if not row:
+                return None
+            return self._get_project_in_conn(conn, row["project_id"])
 
     def save_validation_report(self, version_id: str, tier: str, graph_hash: str, report: dict[str, Any]) -> None:
         with self._conn() as conn:
@@ -433,6 +549,7 @@ class ProjectDatabase:
         snapshot_hash: str,
         storage_path: str,
         manifest: dict[str, Any],
+        owner_id: str = "user_local",
     ) -> dict[str, Any]:
         now = _now_iso()
         snap_id = f"snap_{uuid.uuid4().hex[:10]}"
@@ -452,9 +569,9 @@ class ProjectDatabase:
                 conn.execute(
                     """
                     INSERT INTO datasets (id, owner_id, name, modality, task, status, profile_json, preprocess_json, snapshot_hash, storage_path, created_at, updated_at)
-                    VALUES (?, 'user_local', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (dataset_id, name, modality, task, status, json.dumps(profile), json.dumps(preprocess), snapshot_hash, storage_path, now, now),
+                    (dataset_id, owner_id, name, modality, task, status, json.dumps(profile), json.dumps(preprocess), snapshot_hash, storage_path, now, now),
                 )
             conn.execute(
                 "INSERT INTO dataset_snapshots (id, dataset_id, manifest_hash, manifest_json, created_at) VALUES (?, ?, ?, ?, ?)",
@@ -462,13 +579,16 @@ class ProjectDatabase:
             )
         return self.get_dataset(dataset_id)  # type: ignore[return-value]
 
-    def list_datasets(self) -> list[dict[str, Any]]:
+    def list_datasets(self, user_id: str | None = None, is_admin: bool = True) -> list[dict[str, Any]]:
         with self._conn() as conn:
             rows = conn.execute("SELECT * FROM datasets ORDER BY updated_at DESC").fetchall()
             out = []
             for r in rows:
+                if user_id and not is_admin and r["owner_id"] != user_id:
+                    continue
                 out.append({
                     "id": r["id"],
+                    "owner_id": r["owner_id"],
                     "name": r["name"],
                     "modality": r["modality"],
                     "task": r["task"],
@@ -493,6 +613,7 @@ class ProjectDatabase:
             ).fetchone()
             return {
                 "id": r["id"],
+                "owner_id": r["owner_id"],
                 "name": r["name"],
                 "modality": r["modality"],
                 "task": r["task"],
@@ -592,15 +713,16 @@ class ProjectDatabase:
         device: str,
         artifact_dir: str,
         status: str = "queued",
+        owner_id: str = "user_local",
     ) -> dict[str, Any]:
         now = _now_iso()
         with self._conn() as conn:
             conn.execute(
                 """
-                INSERT INTO runs (id, project_id, version_id, dataset_id, snapshot_id, config_json, status, device, artifact_dir, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO runs (id, project_id, owner_id, version_id, dataset_id, snapshot_id, config_json, status, device, artifact_dir, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, project_id, version_id, dataset_id, snapshot_id, json.dumps(config), status, device, artifact_dir, now),
+                (run_id, project_id, owner_id, version_id, dataset_id, snapshot_id, json.dumps(config), status, device, artifact_dir, now),
             )
         return self.get_run(run_id)  # type: ignore[return-value]
 
@@ -673,6 +795,7 @@ class ProjectDatabase:
             return {
                 "id": r["id"],
                 "project_id": r["project_id"],
+                "owner_id": r["owner_id"] if "owner_id" in set(r.keys()) else "user_local",
                 "version_id": r["version_id"],
                 "dataset_id": r["dataset_id"],
                 "snapshot_id": r["snapshot_id"],
@@ -732,3 +855,371 @@ class ProjectDatabase:
             )
             row = conn.execute("SELECT * FROM testbench_corrections WHERE id = ?", (cid,)).fetchone()
             return dict(row)
+
+    # --- Phase 6: Users, Sessions, ACLs, Locks, Queue, Audit Log, Settings ---
+
+    def _safe_user(self, row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d.pop("password_hash", None)
+        d["is_active"] = bool(d.get("is_active", 1))
+        return d
+
+    def create_user(
+        self,
+        email: str,
+        display_name: str,
+        password_hash: str,
+        role: str = "member",
+        quota_bytes: int = 10_737_418_240,
+        concurrency_limit: int = 1,
+    ) -> dict[str, Any]:
+        uid = f"user_{uuid.uuid4().hex[:10]}"
+        now = _now_iso()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, display_name, role, password_hash, quota_bytes, concurrency_limit, is_active, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+                """,
+                (uid, email.lower().strip(), display_name.strip(), role, password_hash, quota_bytes, concurrency_limit, now),
+            )
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            return self._safe_user(row)
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._safe_user(row) if row else None
+
+    def get_user_auth(self, email: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE LOWER(email) = LOWER(?)", (email.strip(),)).fetchone()
+            return dict(row) if row else None
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM users ORDER BY created_at ASC").fetchall()
+            return [self._safe_user(r) for r in rows]
+
+    def update_user(
+        self,
+        user_id: str,
+        *,
+        display_name: str | None = None,
+        role: str | None = None,
+        quota_bytes: int | None = None,
+        concurrency_limit: int | None = None,
+        is_active: bool | None = None,
+        password_hash: str | None = None,
+    ) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """
+                UPDATE users
+                SET display_name = ?, role = ?, quota_bytes = ?, concurrency_limit = ?, is_active = ?, password_hash = ?
+                WHERE id = ?
+                """,
+                (
+                    display_name if display_name is not None else row["display_name"],
+                    role if role is not None else row["role"],
+                    quota_bytes if quota_bytes is not None else row["quota_bytes"],
+                    concurrency_limit if concurrency_limit is not None else row["concurrency_limit"],
+                    (1 if is_active else 0) if is_active is not None else row["is_active"],
+                    password_hash if password_hash is not None else row["password_hash"],
+                    user_id,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            return self._safe_user(updated)
+
+    def save_refresh_token(self, token_hash: str, user_id: str, expires_at: float) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO refresh_tokens (token_hash, user_id, expires_at, revoked, created_at) VALUES (?, ?, ?, 0, ?)",
+                (token_hash, user_id, expires_at, _now_iso()),
+            )
+
+    def get_refresh_token(self, token_hash: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM refresh_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+            return dict(row) if row else None
+
+    def revoke_refresh_token(self, token_hash: str) -> None:
+        with self._conn() as conn:
+            conn.execute("UPDATE refresh_tokens SET revoked = 1 WHERE token_hash = ?", (token_hash,))
+
+    def set_project_acl(self, project_id: str, target_user_id: str, role: str | None) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT acl_json FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if not row:
+                return None
+            acl = json.loads(row["acl_json"]) if row["acl_json"] else {}
+            if role is None:
+                acl.pop(target_user_id, None)
+            else:
+                acl[target_user_id] = role
+            conn.execute("UPDATE projects SET acl_json = ?, updated_at = ? WHERE id = ?", (json.dumps(acl), _now_iso(), project_id))
+            return self._get_project_in_conn(conn, project_id)
+
+    def acquire_project_lock(self, project_id: str, user_id: str, lease_sec: float = 60.0) -> tuple[bool, dict[str, Any]]:
+        now_ts = __import__("time").time()
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM locks WHERE project_id = ?", (project_id,)).fetchone()
+            if row and float(row["lease_expires_at"]) > now_ts and row["user_id"] != user_id:
+                u_row = conn.execute("SELECT display_name FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+                return False, {
+                    "project_id": project_id,
+                    "user_id": row["user_id"],
+                    "display_name": u_row["display_name"] if u_row else row["user_id"],
+                    "lease_expires_at": float(row["lease_expires_at"]),
+                    "heartbeat_at": float(row["heartbeat_at"]),
+                }
+            exp = now_ts + lease_sec
+            conn.execute(
+                "INSERT OR REPLACE INTO locks (project_id, user_id, lease_expires_at, heartbeat_at) VALUES (?, ?, ?, ?)",
+                (project_id, user_id, exp, now_ts),
+            )
+            u_row = conn.execute("SELECT display_name FROM users WHERE id = ?", (user_id,)).fetchone()
+            return True, {
+                "project_id": project_id,
+                "user_id": user_id,
+                "display_name": u_row["display_name"] if u_row else user_id,
+                "lease_expires_at": exp,
+                "heartbeat_at": now_ts,
+            }
+
+    def release_project_lock(self, project_id: str, user_id: str, force: bool = False) -> bool:
+        with self._conn() as conn:
+            row = conn.execute("SELECT user_id FROM locks WHERE project_id = ?", (project_id,)).fetchone()
+            if not row:
+                return True
+            if not force and row["user_id"] != user_id:
+                return False
+            conn.execute("DELETE FROM locks WHERE project_id = ?", (project_id,))
+            return True
+
+    def fork_project(self, project_id: str, new_owner_id: str, new_name: str | None = None) -> dict[str, Any] | None:
+        src = self.get_project(project_id)
+        if src is None:
+            return None
+        with self._conn() as conn:
+            forked = self._create_project_in_conn(
+                conn,
+                name=new_name or f"{src['name']} (Fork)",
+                template_id=None,
+                dataset_draft=src.get("dataset_draft"),
+                explicit_graph=src.get("graph"),
+                owner_id=new_owner_id,
+            )
+            if src.get("dataset_id") or src.get("import_provenance"):
+                conn.execute(
+                    "UPDATE projects SET dataset_id = ?, dataset_profile_json = ?, import_provenance_json = ?, updated_at = ? WHERE id = ?",
+                    (
+                        src.get("dataset_id"),
+                        json.dumps(src["dataset_profile"]) if src.get("dataset_profile") else None,
+                        json.dumps(src["import_provenance"]) if src.get("import_provenance") else None,
+                        _now_iso(),
+                        forked["id"],
+                    ),
+                )
+            return self._get_project_in_conn(conn, forked["id"])
+
+    def upsert_queue_job(
+        self,
+        job_id: str,
+        run_id: str,
+        user_id: str,
+        *,
+        state: str = "queued",
+        priority: int = 0,
+        vram_req_mb: int = 256,
+        device: str = "cpu",
+    ) -> dict[str, Any]:
+        now = _now_iso()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                INSERT INTO queue_jobs (id, run_id, user_id, state, priority, vram_req_mb, device, enqueued_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET state = excluded.state, priority = excluded.priority
+                """,
+                (job_id, run_id, user_id, state, priority, vram_req_mb, device, now),
+            )
+            row = conn.execute("SELECT * FROM queue_jobs WHERE run_id = ?", (run_id,)).fetchone()
+            return dict(row)
+
+    def update_queue_job_state(
+        self,
+        run_id: str,
+        state: str,
+        *,
+        priority: int | None = None,
+        started: bool = False,
+        finished: bool = False,
+    ) -> dict[str, Any] | None:
+        now = _now_iso()
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM queue_jobs WHERE run_id = ?", (run_id,)).fetchone()
+            if not row:
+                return None
+            conn.execute(
+                """
+                UPDATE queue_jobs
+                SET state = ?, priority = ?, started_at = ?, finished_at = ?
+                WHERE run_id = ?
+                """,
+                (
+                    state,
+                    priority if priority is not None else row["priority"],
+                    now if started else row["started_at"],
+                    now if finished else row["finished_at"],
+                    run_id,
+                ),
+            )
+            updated = conn.execute("SELECT * FROM queue_jobs WHERE run_id = ?", (run_id,)).fetchone()
+            return dict(updated)
+
+    def list_queue_jobs(self) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                """
+                SELECT q.*, r.project_id, r.status AS run_status, u.display_name, u.concurrency_limit
+                FROM queue_jobs q
+                JOIN runs r ON r.id = q.run_id
+                LEFT JOIN users u ON u.id = q.user_id
+                ORDER BY
+                    CASE q.state WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END ASC,
+                    q.priority DESC,
+                    q.enqueued_at ASC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def set_queue_job_priority(self, job_id: str, priority: int) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            res = conn.execute("UPDATE queue_jobs SET priority = ? WHERE id = ? OR run_id = ?", (priority, job_id, job_id))
+            if res.rowcount == 0:
+                return None
+            row = conn.execute("SELECT * FROM queue_jobs WHERE id = ? OR run_id = ?", (job_id, job_id)).fetchone()
+            return dict(row) if row else None
+
+    def add_audit(self, user_id: str | None, action: str, target: str, detail: dict[str, Any] | None = None, ip: str | None = None) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO audit_log (user_id, action, target, ip, ts, detail_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (user_id, action, target, ip, _now_iso(), json.dumps(detail or {})),
+            )
+
+    def query_audit(self, *, action: str | None = None, user_id: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            clauses: list[str] = []
+            params: list[Any] = []
+            if action:
+                clauses.append("action = ?")
+                params.append(action)
+            if user_id:
+                clauses.append("user_id = ?")
+                params.append(user_id)
+            where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            rows = conn.execute(f"SELECT * FROM audit_log {where} ORDER BY id DESC LIMIT ?", (*params, max(1, min(limit, 500)))).fetchall()
+            return [{**dict(r), "detail": json.loads(r["detail_json"])} for r in rows]
+
+    def get_all_settings(self) -> dict[str, dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT * FROM app_settings").fetchall()
+            return {r["key"]: {"value": json.loads(r["value_json"]), "encrypted": bool(r["encrypted"]), "updated_at": r["updated_at"]} for r in rows}
+
+    def set_setting(self, key: str, value: Any, encrypted: bool = False) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value_json, encrypted, updated_at) VALUES (?, ?, ?, ?)",
+                (key, json.dumps(value), 1 if encrypted else 0, _now_iso()),
+            )
+
+    def set_project_copilot_opt_out(self, project_id: str, opt_out: bool) -> bool:
+        with self._conn() as conn:
+            res = conn.execute(
+                "UPDATE projects SET copilot_audit_opt_out = ?, updated_at = ? WHERE id = ?",
+                (1 if opt_out else 0, _now_iso(), project_id),
+            )
+            return res.rowcount > 0
+
+    def add_copilot_audit(
+        self,
+        *,
+        user_id: str,
+        project_id: str,
+        preset: str | None,
+        prompt: str,
+        response_summary: str,
+        tools_used: list[dict[str, Any]],
+        patch: list[dict[str, Any]] | None = None,
+        accepted: bool | None = None,
+    ) -> int:
+        with self._conn() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO copilot_audit
+                (user_id, project_id, preset, prompt, response_summary, tools_json, patch_json, accepted, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    user_id,
+                    project_id,
+                    preset,
+                    prompt,
+                    response_summary,
+                    json.dumps(tools_used),
+                    json.dumps(patch) if patch is not None else None,
+                    None if accepted is None else (1 if accepted else 0),
+                    _now_iso(),
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def mark_copilot_patch_accepted(self, audit_id: int, user_id: str, accepted: bool) -> bool:
+        with self._conn() as conn:
+            res = conn.execute(
+                "UPDATE copilot_audit SET accepted = ? WHERE id = ? AND user_id = ?",
+                (1 if accepted else 0, audit_id, user_id),
+            )
+            return res.rowcount > 0
+
+    def list_copilot_audit(self, *, user_id: str, project_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            clauses = ["user_id = ?"]
+            params: list[Any] = [user_id]
+            if project_id:
+                clauses.append("project_id = ?")
+                params.append(project_id)
+            where = "WHERE " + " AND ".join(clauses)
+            rows = conn.execute(
+                f"SELECT * FROM copilot_audit {where} ORDER BY id DESC LIMIT ?",
+                (*params, max(1, min(limit, 200))),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "user_id": r["user_id"],
+                    "project_id": r["project_id"],
+                    "preset": r["preset"],
+                    "prompt": r["prompt"],
+                    "response_summary": r["response_summary"],
+                    "tools_used": json.loads(r["tools_json"] or "[]"),
+                    "patch": json.loads(r["patch_json"]) if r["patch_json"] else None,
+                    "accepted": None if r["accepted"] is None else bool(r["accepted"]),
+                    "created_at": r["created_at"],
+                }
+                for r in rows
+            ]
+
+    def clear_copilot_audit(self, *, user_id: str, project_id: str | None = None) -> int:
+        with self._conn() as conn:
+            if project_id:
+                res = conn.execute("DELETE FROM copilot_audit WHERE user_id = ? AND project_id = ?", (user_id, project_id))
+            else:
+                res = conn.execute("DELETE FROM copilot_audit WHERE user_id = ?", (user_id,))
+            return int(res.rowcount)

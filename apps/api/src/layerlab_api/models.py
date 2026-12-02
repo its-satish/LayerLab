@@ -136,11 +136,13 @@ class ValidateRequest(BaseModel):
     max_tier: Literal["L1", "L2", "L3", "L4", "L5", "L6"] = "L5"
     smoke_steps: int = Field(default=2, ge=1, le=3)
     lora_config: LoRAConfigModel | None = None
+    target: Literal["pytorch", "keras", "flax"] = "pytorch"
 
 
 class CodeEmitRequest(BaseModel):
     project_name: str = "LayerLab Architecture"
     class_name: str = "LayerLabModel"
+    target: Literal["pytorch", "keras", "flax"] = "pytorch"
     graph: GraphDocumentModel
     task_card: TaskCardModel | None = None
     dataset_draft: DatasetDraftModel | None = None
@@ -149,6 +151,7 @@ class CodeEmitRequest(BaseModel):
 
 class CodeDiffRequest(BaseModel):
     previous_code: str
+    target: Literal["pytorch", "keras", "flax"] = "pytorch"
     graph: GraphDocumentModel
     task_card: TaskCardModel | None = None
     project_name: str = "LayerLab Architecture"
@@ -355,3 +358,104 @@ class PresetsApplyRequest(BaseModel):
 class CacheSettingsRequest(BaseModel):
     offline_mode: bool | None = None
     hf_token: str | None = None
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=120)
+    display_name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=4, max_length=128)
+    role: Literal["admin", "member"] = "member"
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class RefreshRequest(BaseModel):
+    refresh_token: str | None = None
+
+
+class UserUpdateRequest(BaseModel):
+    display_name: str | None = None
+    role: Literal["admin", "owner", "member"] | None = None
+    quota_bytes: int | None = Field(default=None, ge=1024)
+    concurrency_limit: int | None = Field(default=None, ge=1, le=16)
+    is_active: bool | None = None
+
+
+class ProjectShareRequest(BaseModel):
+    user_id: str
+    role: Literal["owner", "editor", "viewer"] | None = "editor"
+
+
+class ProjectForkRequest(BaseModel):
+    name: str | None = None
+
+
+class QueuePriorityRequest(BaseModel):
+    priority: int = Field(ge=-10, le=100)
+
+
+class RunsCompareRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=1, max_length=50)
+
+
+class AdminSettingsRequest(BaseModel):
+    llm_endpoint: str | None = None
+    llm_model: str | None = None
+    llm_api_key: str | None = None
+    copilot_context_window: int | None = Field(default=None, ge=1024, le=128000)
+    copilot_temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    default_quota_bytes: int | None = Field(default=None, ge=1024)
+    default_concurrency_limit: int | None = Field(default=None, ge=1, le=16)
+    cache_dir: str | None = None
+
+
+class WorkspaceWriteRequest(BaseModel):
+    path: str
+    content: str
+
+
+class DownloadCacheRequest(BaseModel):
+    hf_token: str | None = None
+    prefer_remote: bool = True
+    force: bool = False
+
+
+class CopilotChatRequest(BaseModel):
+    project_id: str | None = None
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    dataset_draft: DatasetDraftModel | None = None
+    prompt: str = Field(min_length=1, max_length=8000)
+    preset: Literal["explain_block", "why_invalid", "convert_target", "suggest_next_layers", "draft_training_script"] | None = None
+    selected_node_id: str | None = None
+    target: Literal["pytorch", "keras", "flax"] = "keras"
+    offline_only: bool = False
+    pasted_excerpt: str | None = Field(default=None, max_length=2000)
+
+
+class CopilotTestConnectionRequest(BaseModel):
+    llm_endpoint: str | None = None
+    llm_model: str | None = None
+    llm_api_key: str | None = None
+
+
+class CopilotPatchOperation(BaseModel):
+    op: Literal["add", "remove", "replace", "move"]
+    path: str = Field(min_length=1, max_length=200)
+    value: Any = None
+    from_path: str | None = Field(default=None, alias="from")
+
+
+class CopilotPatchRequest(BaseModel):
+    project_id: str | None = None
+    graph: GraphDocumentModel
+    task_card: TaskCardModel | None = None
+    patch: list[dict[str, Any]] = Field(min_length=1, max_length=32)
+    audit_id: int | None = None
+
+
+class CopilotOptOutRequest(BaseModel):
+    opt_out: bool

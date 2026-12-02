@@ -292,6 +292,17 @@ def test_stage_structuring_and_live_training_propagation(tmp_path: Path) -> None
     max_x = max(n["position"]["x"] for n in laid["nodes"])
     assert max_x <= 1800.0
 
+    # 1b. Canonical imported ResNet-18 graph re-structures into multiple foldable Stage frames (never swallowed by Stem)
+    from layerlab_api.importer import _build_resnet_cig, structure_and_layout_graph
+
+    r18_graph, _, _ = _build_resnet_cig("resnet18", num_classes=10, input_size=48)
+    r18_laid = structure_and_layout_graph(r18_graph, max_cols=6, collapse_large=True)
+    titles = [f["title"] for f in r18_laid["frames"]]
+    assert any(t.startswith("Stage 1") for t in titles) and any(t.startswith("Stage 4") for t in titles), titles
+    assert sum(1 for f in r18_laid["frames"] if f.get("collapsed")) >= 4
+    stem = next(f for f in r18_laid["frames"] if f["title"] == "Stem / Input")
+    assert len(stem["node_ids"]) <= 6
+
     # 2. Run a tiny 2-epoch training job and verify live propagation snapshot endpoint + weight deltas
     ds = client.post("/api/datasets/sample", json={"kind": "vision_shapes"}).json()
     proj = client.post("/api/projects", json={"name": "LivePropTest", "template_id": "resnet_block"}).json()
