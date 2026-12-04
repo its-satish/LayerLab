@@ -29,6 +29,7 @@ interface ThreeArchViewportProps {
   onAutoStructure?: () => void;
   onToggleAllFrames?: () => void;
   onToggleFrameFold?: (frameId: string) => void;
+  focusRequest?: { nodeId: string; seq: number } | null;
 }
 
 interface ProjectedLabel {
@@ -131,6 +132,7 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   onAutoStructure,
   onToggleAllFrames,
   onToggleFrameFold,
+  focusRequest = null,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [pulseEnabled, setPulseEnabled] = useState(!reducedMotion);
@@ -853,6 +855,12 @@ export const ThreeArchViewport: React.FC<ThreeArchViewportProps> = ({
   useEffect(() => {
     sceneApiRef.current?.applyTheme(theme);
   }, [theme]);
+
+  // Smoothly animate 3D camera to block when jumped from Copilot, Code, or Diagnostics
+  useEffect(() => {
+    if (!focusRequest) return;
+    sceneApiRef.current?.focusNode(focusRequest.nodeId);
+  }, [focusRequest]);
 
   return (
     <div style={{ position: "relative", flex: 1, minWidth: 0, minHeight: 0, overflow: "hidden", background: "var(--bg)" }}>

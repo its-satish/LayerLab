@@ -254,6 +254,10 @@ export function evaluateNode(
     switch (ruleKind) {
       case "identity": {
         outSpec = { ...inSpec };
+        if (desc.id === "prelu") {
+          paramsCount = Math.max(1, numParam(params, "num_parameters", 1));
+          flopsCount = estimateSpatialElements(inSpec.dims);
+        }
         break;
       }
 
@@ -451,7 +455,8 @@ export function evaluateNode(
         break;
       }
 
-      case "global_avg_pool2d": {
+      case "global_avg_pool2d":
+      case "global_pool2d": {
         if (inSpec.dims.length !== 4) {
           issues.push({
             code: "SHAPE-001",
@@ -459,7 +464,7 @@ export function evaluateNode(
             node_id: node.id,
             edge_id: null,
             rule: "gap_rank",
-            message: `GlobalAvgPool2d requires 4D NCHW input`,
+            message: `${desc.name} requires 4D NCHW input`,
             fixes: ["Connect a 4D NCHW tensor"],
           });
           break;
@@ -468,6 +473,81 @@ export function evaluateNode(
         const flattenOut = boolParam(params, "flatten_out", true);
         outSpec = flattenOut ? mkOut([b, c], "BD") : mkOut([b, c, dInt(1), dInt(1)], "NCHW");
         flopsCount = estimateSpatialElements(inSpec.dims);
+        break;
+      }
+
+      case "global_pool1d": {
+        if (inSpec.dims.length !== 3) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "op1d_rank",
+            message: `${desc.name} requires 3D (B, C, L) input`,
+            fixes: ["Connect a 3D BCL tensor"],
+          });
+          break;
+        }
+        const [b, c] = inSpec.dims;
+        const flattenOut = boolParam(params, "flatten_out", true);
+        outSpec = flattenOut ? mkOut([b, c], "BD") : mkOut([b, c, dInt(1)], "BCL");
+        flopsCount = estimateSpatialElements(inSpec.dims);
+        break;
+      }
+
+      case "adaptive_pool1d": {
+        if (inSpec.dims.length !== 3) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "op1d_rank",
+            message: `${desc.name} requires 3D (B, C, L) input`,
+            fixes: ["Connect a 3D BCL tensor"],
+          });
+          break;
+        }
+        const [b, c] = inSpec.dims;
+        const outSz = Math.max(1, numParam(params, "output_size", 16));
+        outSpec = mkOut([b, c, dInt(outSz)], "BCL");
+        flopsCount = estimateSpatialElements(inSpec.dims);
+        break;
+      }
+
+      case "mel_spectrogram": {
+        if (inSpec.dims.length !== 3) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "mel_rank",
+            message: `${desc.name} requires 3D (B, C, L) waveform input`,
+            fixes: ["Connect Audio Input (BCL)"],
+          });
+          break;
+        }
+        const [b, c, lDim] = inSpec.dims;
+        const nFft = Math.max(2, numParam(params, "n_fft", 400));
+        const hop = Math.max(1, numParam(params, "hop_length", 160));
+        const nMels = Math.max(1, numParam(params, "n_mels", 64));
+        const tFrames = dAdd(dFloorDiv(dAdd(lDim, dInt(-nFft)), dInt(hop)), dInt(1));
+        if (dimIsPositive(tFrames) === false) {
+          issues.push({
+            code: "SHAPE-005",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "mel_frames_positive",
+            message: `Audio length ${formatDim(lDim)} < n_fft=${nFft} produces non-positive frames ${formatDim(tFrames)}`,
+            fixes: ["Decrease n_fft or connect longer audio waveform"],
+          });
+        }
+        outSpec = mkOut([b, c, dInt(nMels), tFrames], "NCHW");
+        tplVars.T_frames = formatDim(tFrames);
+        flopsCount = (dimAsInt(c) ?? 1) * nMels * (dimAsInt(tFrames) ?? 16) * 8;
         break;
       }
 
@@ -1170,9 +1250,173 @@ export function evaluateNode(
         break;
       }
 
+      case "layer_scale": {
+        const chIdx = inSpec.layout === "NCHW" || inSpec.layout === "BCL" ? 1 : inSpec.dims.length - 1;
+        const dimVal = dimAsInt(inSpec.dims[chIdx] ?? inSpec.dims[inSpec.dims.length - 1]);
+        if (dimVal !== null) {
+          derivedParams.dim = dimVal;
+          if (upstreamOwners[primaryPortId]) lockedParams.dim = upstreamOwners[primaryPortId];
+        }
+        const effDim = dimVal ?? numParam(params, "dim", 64);
+        paramsCount = effDim;
+        flopsCount = estimateSpatialElements(inSpec.dims);
+        outSpec = { ...inSpec };
+        break;
+      }
+
+      case "se_block": {
+        if (inSpec.dims.length !== 4) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "se_rank",
+            message: `${desc.name} expects 4D NCHW input`,
+            fixes: ["Connect a 4D NCHW spatial feature map"],
+          });
+          break;
+        }
+        const cInt = dimAsInt(inSpec.dims[1]);
+        if (cInt !== null) {
+          derivedParams.channels = cInt;
+          if (upstreamOwners[primaryPortId]) lockedParams.channels = upstreamOwners[primaryPortId];
+        }
+        const effC = cInt ?? numParam(params, "channels", 64);
+        const red = Math.max(1, numParam(params, "reduction", 16));
+        const hid = Math.max(1, Math.trunc(effC / red));
+        paramsCount = 2 * effC * hid;
+        flopsCount = estimateSpatialElements(inSpec.dims) + 2 * effC * hid;
+        outSpec = { ...inSpec };
+        break;
+      }
+
+      case "channel_shuffle": {
+        if (inSpec.dims.length !== 4) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "shuffle_rank",
+            message: `${desc.name} requires 4D NCHW input`,
+            fixes: ["Connect a 4D NCHW tensor"],
+          });
+          break;
+        }
+        const cInt = dimAsInt(inSpec.dims[1]);
+        const groups = Math.max(1, numParam(params, "groups", 2));
+        if (cInt !== null && cInt % groups !== 0) {
+          issues.push({
+            code: "SHAPE-004",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "shuffle_groups",
+            message: `Channels C=${cInt} must be divisible by groups=${groups}`,
+            fixes: [`Set groups dividing ${cInt}`],
+          });
+        }
+        outSpec = { ...inSpec };
+        break;
+      }
+
+      case "rope": {
+        if (inSpec.dims.length !== 3) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "rope_rank",
+            message: `${desc.name} expects 3D (B, T, D) sequence`,
+            fixes: ["Connect a BTD sequence"],
+          });
+          break;
+        }
+        const dIntVal = dimAsInt(inSpec.dims[2]);
+        if (dIntVal !== null) {
+          derivedParams.embed_dim = dIntVal;
+          if (upstreamOwners[primaryPortId]) lockedParams.embed_dim = upstreamOwners[primaryPortId];
+          if (dIntVal % 2 !== 0) {
+            issues.push({
+              code: "SHAPE-004",
+              severity: "error",
+              node_id: node.id,
+              edge_id: null,
+              rule: "rope_even_dim",
+              message: `RoPE requires even embed_dim D=${dIntVal}`,
+              fixes: ["Make upstream width D even"],
+            });
+          }
+        }
+        flopsCount = estimateSpatialElements(inSpec.dims) * 4;
+        outSpec = { ...inSpec };
+        break;
+      }
+
+      case "swiglu": {
+        if (inSpec.dims.length < 2) {
+          issues.push({
+            code: "SHAPE-001",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "swiglu_rank",
+            message: `${desc.name} requires rank >= 2 input`,
+            fixes: ["Connect BD or BTD tensor"],
+          });
+          break;
+        }
+        const lastDim = inSpec.dims[inSpec.dims.length - 1];
+        const inF = dimAsInt(lastDim);
+        if (inF !== null) {
+          derivedParams.in_features = inF;
+          if (upstreamOwners[primaryPortId]) lockedParams.in_features = upstreamOwners[primaryPortId];
+        }
+        const effIn = inF ?? numParam(params, "in_features", 256);
+        const hidDim = Math.max(1, numParam(params, "hidden_dim", 512));
+        paramsCount = 3 * effIn * hidDim;
+        const tokens = inSpec.dims.length === 3 ? dimAsInt(inSpec.dims[1]) ?? 32 : 1;
+        flopsCount = 6 * effIn * hidDim * tokens;
+        outSpec = { ...inSpec };
+        break;
+      }
+
+      case "vae_reparameterize": {
+        const logvar = inputs["logvar"];
+        if (!logvar) {
+          outSpec = { ...inSpec };
+          break;
+        }
+        const bcast = broadcastDims(inSpec.dims, logvar.dims);
+        if (!bcast.dims) {
+          issues.push({
+            code: "SHAPE-002",
+            severity: "error",
+            node_id: node.id,
+            edge_id: null,
+            rule: "vae_shape_match",
+            message: `Mu ${formatShape(inSpec.dims)} and LogVar ${formatShape(logvar.dims)} shapes incompatible`,
+            fixes: ["Match mu and logvar tensor dimensions"],
+          });
+          outSpec = { ...inSpec };
+        } else {
+          outSpec = mkOut(bcast.dims, inSpec.layout);
+        }
+        flopsCount = estimateSpatialElements(inSpec.dims) * 3;
+        break;
+      }
+
       case "head_classification": {
         const acceptsBtd = Boolean(desc.rule.config.accepts_btd);
-        if (!acceptsBtd && inSpec.dims.length !== 2) {
+        const acceptsBcl = Boolean(desc.rule.config.accepts_bcl);
+        const rankOk =
+          inSpec.dims.length === 2 ||
+          (acceptsBtd && inSpec.layout === "BTD" && inSpec.dims.length === 3) ||
+          (acceptsBcl && inSpec.layout === "BCL" && inSpec.dims.length === 3) ||
+          (acceptsBtd && !acceptsBcl && inSpec.dims.length === 3);
+        if (!rankOk) {
           issues.push({
             code: "SHAPE-001",
             severity: "error",
@@ -1183,15 +1427,18 @@ export function evaluateNode(
             fixes: ["Insert GlobalAvgPool2d or Flatten before head"],
           });
         }
-        const lastDim = inSpec.dims[inSpec.dims.length - 1];
-        const inF = dimAsInt(lastDim);
+        const featDim = inSpec.layout === "BCL" && inSpec.dims.length === 3 ? inSpec.dims[1] : inSpec.dims[inSpec.dims.length - 1];
+        const inF = dimAsInt(featDim);
         if (inF !== null) {
           derivedParams.in_features = inF;
           if (upstreamOwners[primaryPortId]) lockedParams.in_features = upstreamOwners[primaryPortId];
         }
         const nClasses = numParam(params, "num_classes", 10);
         if (taskCard) {
-          if (desc.id !== taskCard.required_head) {
+          const headMatches =
+            desc.id === taskCard.required_head ||
+            (taskCard.task === "audio_classification" && desc.id === "head_audio_classification");
+          if (!headMatches) {
             issues.push({
               code: "DATA-001",
               severity: "error",

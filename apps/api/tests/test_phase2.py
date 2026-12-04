@@ -43,7 +43,7 @@ def test_deterministic_pytorch_codegen_and_notes() -> None:
 
 
 def test_all_20_templates_pass_l5_and_smoke_train(client: TestClient, tmp_path: Path) -> None:
-    assert len(TEMPLATES) == 20
+    assert len(TEMPLATES) == 21
     for tid in TEMPLATES:
         proj = client.post("/api/projects", json={"name": f"P2 {tid}", "template_id": tid}).json()
         res = client.post(

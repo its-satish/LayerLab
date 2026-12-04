@@ -204,6 +204,29 @@ def build_criterion():
             return ce + 0.5 * dice
         return seg_loss
     if is_det:
+        def _ciou_loss(pred_cx, pred_cy, pred_bw, pred_bh, tgt_cx, tgt_cy, tgt_bw, tgt_bh):
+            px1, py1 = pred_cx - 0.5 * pred_bw, pred_cy - 0.5 * pred_bh
+            px2, py2 = pred_cx + 0.5 * pred_bw, pred_cy + 0.5 * pred_bh
+            gx1, gy1 = tgt_cx - 0.5 * tgt_bw, tgt_cy - 0.5 * tgt_bh
+            gx2, gy2 = tgt_cx + 0.5 * tgt_bw, tgt_cy + 0.5 * tgt_bh
+
+            ix1, iy1 = torch.maximum(px1, gx1), torch.maximum(py1, gy1)
+            ix2, iy2 = torch.minimum(px2, gx2), torch.minimum(py2, gy2)
+            inter = (ix2 - ix1).clamp(min=0.0) * (iy2 - iy1).clamp(min=0.0)
+            area_p = pred_bw.clamp(min=1e-6) * pred_bh.clamp(min=1e-6)
+            area_g = tgt_bw.clamp(min=1e-6) * tgt_bh.clamp(min=1e-6)
+            union = area_p + area_g - inter + 1e-6
+            iou = inter / union
+
+            cx1, cy1 = torch.minimum(px1, gx1), torch.minimum(py1, gy1)
+            cx2, cy2 = torch.maximum(px2, gx2), torch.maximum(py2, gy2)
+            c2 = (cx2 - cx1).pow(2) + (cy2 - cy1).pow(2) + 1e-6
+            rho2 = (pred_cx - tgt_cx).pow(2) + (pred_cy - tgt_cy).pow(2)
+            v = (4.0 / (math.pi ** 2)) * torch.pow(torch.atan(tgt_bw / (tgt_bh + 1e-6)) - torch.atan(pred_bw / (pred_bh + 1e-6)), 2)
+            with torch.no_grad():
+                alpha = v / (1.0 - iou + v + 1e-6)
+            return (1.0 - iou + rho2 / c2 + alpha * v).clamp(min=0.0, max=4.0)
+
         def det_loss(logits, targets):
             if logits.ndim != 4:
                 return F.mse_loss(logits.float(), torch.zeros_like(logits.float()))
@@ -218,11 +241,15 @@ def build_criterion():
                         continue
                     gx = int(min(gw - 1, max(0, float(box[0]) * gw)))
                     gy = int(min(gh - 1, max(0, float(box[1]) * gh)))
-                    pred_xy = torch.sigmoid(logits[b, 0:2, gy, gx])
-                    pred_wh = torch.sigmoid(logits[b, 2:4, gy, gx])
-                    tgt_xy = torch.tensor([float(box[0]) * gw - gx, float(box[1]) * gh - gy], device=logits.device).clamp(0.0, 1.0)
-                    tgt_wh = box[2:4].clamp(0.0, 1.0)
-                    total = total + F.smooth_l1_loss(pred_xy, tgt_xy) + F.smooth_l1_loss(pred_wh, tgt_wh)
+                    pred_cx = (gx + torch.sigmoid(logits[b, 0, gy, gx])) / max(gw, 1)
+                    pred_cy = (gy + torch.sigmoid(logits[b, 1, gy, gx])) / max(gh, 1)
+                    pred_bw = torch.sigmoid(logits[b, 2, gy, gx]).clamp(min=1e-3, max=1.0)
+                    pred_bh = torch.sigmoid(logits[b, 3, gy, gx]).clamp(min=1e-3, max=1.0)
+                    tgt_cx = box[0].clamp(0.0, 1.0)
+                    tgt_cy = box[1].clamp(0.0, 1.0)
+                    tgt_bw = box[2].clamp(min=1e-3, max=1.0)
+                    tgt_bh = box[3].clamp(min=1e-3, max=1.0)
+                    total = total + _ciou_loss(pred_cx, pred_cy, pred_bw, pred_bh, tgt_cx, tgt_cy, tgt_bw, tgt_bh)
                     if stride_ch > 4:
                         cls_tgt = int(box[4].item()) % (stride_ch - 4)
                         total = total + F.cross_entropy(logits[b, 4:stride_ch, gy, gx].unsqueeze(0), torch.tensor([cls_tgt], device=logits.device))
@@ -1227,16 +1254,25 @@ class RunManager:
         if eval_report:
             (artifact_dir / "evaluation_report.json").write_text(json.dumps(eval_report, indent=2), encoding="utf-8")
 
+        h_metric = None
+        h_name = "accuracy"
+        if eval_report:
+            tt = eval_report.get("task_type")
+            if tt == "semantic_segmentation":
+                h_metric, h_name = eval_report.get("miou"), "miou"
+            elif tt == "object_detection":
+                h_metric, h_name = eval_report.get("map_50"), "map_50"
+            elif tt == "regression":
+                h_metric, h_name = eval_report.get("rmse"), "rmse"
+            else:
+                h_metric, h_name = eval_report.get("accuracy"), "accuracy"
+
         summary = {
             **final_summary,
             "logs": logs,
             "oom_recoveries": oom_recoveries,
-            "headline_metric": (
-                eval_report.get("accuracy")
-                if eval_report and eval_report["task_type"] == "classification"
-                else (eval_report.get("rmse") if eval_report else None)
-            ),
-            "headline_name": "accuracy" if eval_report and eval_report["task_type"] == "classification" else "rmse",
+            "headline_metric": h_metric,
+            "headline_name": h_name,
         }
         self.db.update_run(
             run_id,

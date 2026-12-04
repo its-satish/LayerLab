@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   GhostNode,
   GhostSuggestResponse,
@@ -77,6 +77,7 @@ interface DagCanvas2DProps {
   propActiveNodeId?: string | null;
   propNodeHealth?: Record<string, string>;
   onTriggerCopilotPreset?: (preset: CopilotPreset, prompt: string, nodeId?: string | null) => void;
+  focusRequest?: { nodeId: string; seq: number } | null;
 }
 
 interface PositionedGhost {
@@ -121,6 +122,7 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
   propActiveNodeId = null,
   propNodeHealth = {},
   onTriggerCopilotPreset,
+  focusRequest = null,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [pan, setPan] = useState({ x: 32, y: 40 });
@@ -196,6 +198,28 @@ export const DagCanvas2D: React.FC<DagCanvas2DProps> = ({
 
   // Folded frame calculation preserves shape & codegen equivalence cleanly
   const { collapsedById, hiddenNodeToFrame } = useMemo(() => computeCollapsedFrames(graph), [graph]);
+
+  // Center viewport on target node when triggered from Copilot, Code, or Diagnostics
+  useEffect(() => {
+    if (!focusRequest) return;
+    const frameId = hiddenNodeToFrame.get(focusRequest.nodeId);
+    if (frameId) {
+      const box = collapsedById.get(frameId);
+      if (box) {
+        setPan({
+          x: viewportSize.w / 2 - (box.x + box.w / 2) * zoom,
+          y: viewportSize.h / 2 - (box.y + box.h / 2) * zoom,
+        });
+        return;
+      }
+    }
+    const target = nodeMap.get(focusRequest.nodeId);
+    if (!target) return;
+    setPan({
+      x: viewportSize.w / 2 - (target.position.x + NODE_W / 2) * zoom,
+      y: viewportSize.h / 2 - (target.position.y + NODE_H / 2) * zoom,
+    });
+  }, [focusRequest, collapsedById, hiddenNodeToFrame, nodeMap, viewportSize.w, viewportSize.h, zoom]);
 
   // Fast degree map so dragging a free un-wired node near an edge inserts it cleanly
   const nodeHasConnections = useMemo(() => {

@@ -502,6 +502,23 @@ TEMPLATES: dict[str, dict[str, Any]] = {
             ("head", "head_image_classification", {"num_classes": 10}, "10-Class Audio Head"),
         ],
     ),
+    # 19b. MelSpectrogram 2D Audio CNN Classifier (P8)
+    "audio_mel_cnn": _chain_template(
+        "audio_mel_cnn",
+        "Audio MelSpectrogram 2D CNN",
+        "Converts 1D waveform BCL -> log-Mel spectrogram NCHW + Conv2d + Audio Classifier Head.",
+        _audio_draft(3, 16000),
+        [
+            ("in1", "input_audio", {"channels": 1, "length": 16000}, "Audio Waveform"),
+            ("mel", "mel_spectrogram", {"n_fft": 400, "hop_length": 160, "n_mels": 64, "sample_rate": 16000}, "MelSpectrogram"),
+            ("c1", "conv2d", {"out_channels": 16, "kernel_size": [3, 3], "stride": [2, 2], "padding": [1, 1]}, "Conv2d 16"),
+            ("bn1", "batch_norm2d", {}, "BN 1"),
+            ("r1", "relu", {}, "ReLU 1"),
+            ("c2", "conv2d", {"out_channels": 32, "kernel_size": [3, 3], "stride": [2, 2], "padding": [1, 1]}, "Conv2d 32"),
+            ("gap", "global_avg_pool2d", {"flatten_out": True}, "Global Pool"),
+            ("head", "head_audio_classification", {"num_classes": 3}, "Audio Head"),
+        ],
+    ),
     # 20. Dual-Branch Concat Vision Stem
     "multi_branch_concat": {
         "id": "multi_branch_concat",

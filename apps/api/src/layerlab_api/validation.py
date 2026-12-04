@@ -468,6 +468,13 @@ def _run_contract_flax():
     jnp_mod.tanh = np.tanh
     jnp_mod.pad = np.pad
     jnp_mod.zeros = np.zeros
+    jnp_mod.ones = np.ones
+    jnp_mod.clip = np.clip
+    jnp_mod.sqrt = lambda a: np.sqrt(np.maximum(a, 0.0))
+    jnp_mod.square = np.square
+    jnp_mod.var = np.var
+    jnp_mod.where = np.where
+    jnp_mod.maximum = np.maximum
 
     jax_mod = types.ModuleType("jax")
     jax_mod.numpy = jnp_mod
@@ -477,7 +484,7 @@ def _run_contract_flax():
 
     nn_mod = types.ModuleType("flax.linen")
     nn_mod.compact = lambda fn: fn
-    nn_mod.initializers = types.SimpleNamespace(zeros=lambda *a, **k: None)
+    nn_mod.initializers = types.SimpleNamespace(zeros=lambda *a, **k: None, ones=lambda *a, **k: None, constant=lambda v: (lambda *a, **k: None))
     class _Module:
         def param(self, name, init_fn, shape):
             return np.zeros(shape, dtype=np.float32)
@@ -550,6 +557,9 @@ def _run_contract_flax():
     nn_mod.elu = lambda x, alpha=1.0: x
     nn_mod.sigmoid = lambda x: 1.0 / (1.0 + np.exp(-np.clip(x, -20, 20)))
     nn_mod.softplus = lambda x: np.log1p(np.exp(-np.abs(x))) + np.maximum(x, 0)
+    nn_mod.hard_swish = lambda x: x * np.clip(x + 3.0, 0.0, 6.0) / 6.0
+    nn_mod.hard_sigmoid = lambda x: np.clip(x + 3.0, 0.0, 6.0) / 6.0
+    nn_mod.selu = lambda x: x
     nn_mod.softmax = lambda x, axis=-1: np.ones_like(x, dtype=np.float32)
     nn_mod.log_softmax = lambda x, axis=-1: np.zeros_like(x, dtype=np.float32)
     flax_mod = types.ModuleType("flax")

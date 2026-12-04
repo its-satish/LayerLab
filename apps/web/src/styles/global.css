@@ -161,12 +161,19 @@ button {
 .brand-mark {
   width: 24px;
   height: 24px;
-  border-radius: 7px;
-  background: linear-gradient(135deg, var(--primary) 0%, var(--cyan) 100%);
-  display: grid;
+  border-radius: 6px;
+  display: inline-grid;
   place-items: center;
-  color: #fff;
-  box-shadow: 0 0 14px var(--primary-glow);
+  overflow: hidden;
+  box-shadow: 0 0 12px var(--primary-glow);
+  flex-shrink: 0;
+}
+
+.brand-icon {
+  width: 24px;
+  height: 24px;
+  display: block;
+  object-fit: cover;
 }
 
 .btn {

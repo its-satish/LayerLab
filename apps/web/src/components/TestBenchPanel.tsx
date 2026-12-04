@@ -15,6 +15,7 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
   const effectiveRunId = completedRuns.some((r) => r.id === runId) ? runId : completedRuns[0]?.id ?? "";
 
   const [quickText, setQuickText] = useState("convolutional kernels extract spatial edges");
+  const [quickAudioHz, setQuickAudioHz] = useState("440");
   const [quickFeatures, setQuickFeatures] = useState("1.0, -0.5, 0.4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0");
   const [response, setResponse] = useState<TestBenchResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -104,9 +105,21 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
           <input
             className="input-field mono"
             style={{ flex: 1 }}
-            value={modality === "text" ? quickText : quickFeatures}
-            onChange={(e) => (modality === "text" ? setQuickText(e.target.value) : setQuickFeatures(e.target.value))}
-            placeholder={modality === "text" ? "Enter sample text..." : "Comma-separated feature numbers..."}
+            value={modality === "text" ? quickText : modality === "audio" ? quickAudioHz : quickFeatures}
+            onChange={(e) =>
+              modality === "text"
+                ? setQuickText(e.target.value)
+                : modality === "audio"
+                ? setQuickAudioHz(e.target.value)
+                : setQuickFeatures(e.target.value)
+            }
+            placeholder={
+              modality === "text"
+                ? "Enter sample text..."
+                : modality === "audio"
+                ? "Synthetic sine wave frequency in Hz (e.g. 220, 660, 1320)..."
+                : "Comma-separated feature numbers..."
+            }
           />
           <button
             className="btn"
@@ -119,6 +132,8 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
                 const payload =
                   modality === "text"
                     ? { text: quickText }
+                    : modality === "audio"
+                    ? { text: quickAudioHz }
                     : {
                         features: quickFeatures
                           .split(",")
@@ -134,7 +149,7 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
               }
             }}
           >
-            <Send size={12} /> Quick Predict
+            <Send size={12} /> {modality === "audio" ? "Test Tone (Hz)" : "Quick Predict"}
           </button>
         </div>
       )}
@@ -183,7 +198,10 @@ export const TestBenchPanel: React.FC<TestBenchPanelProps> = ({ runs, selectedRu
                 fontSize: 11,
               }}
             >
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={r.filename}>{r.filename}</span>
+              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={`${r.filename} — ${r.snippet}`}>
+                {r.filename}
+                {r.snippet && r.snippet !== r.filename ? <span style={{ color: "var(--text-lo)", fontSize: 10 }}> ({r.snippet})</span> : null}
+              </span>
               <span style={{ color: "var(--text-hi)", fontWeight: 600 }}>{r.predicted_label}</span>
               <span style={{ color: "var(--cyan)" }}>{(r.confidence * 100).toFixed(1)}%</span>
               <span style={{ color: "var(--text-lo)" }}>{r.latency_ms} ms</span>

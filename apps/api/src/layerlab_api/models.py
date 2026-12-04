@@ -182,7 +182,15 @@ class LayerLabProjectFile(BaseModel):
 
 
 class SampleDatasetRequest(BaseModel):
-    kind: Literal["vision_shapes", "text_topics", "tabular_synth", "tabular_reg_synth"] = "vision_shapes"
+    kind: Literal[
+        "vision_shapes",
+        "text_topics",
+        "tabular_synth",
+        "tabular_reg_synth",
+        "det_boxes",
+        "seg_masks",
+        "audio_waves",
+    ] = "vision_shapes"
 
 
 class LocalDatasetRequest(BaseModel):

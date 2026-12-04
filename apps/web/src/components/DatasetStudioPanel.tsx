@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { DatasetRecord, ProjectRecord } from "../lib/api";
+import type { DatasetRecord, ProjectRecord, SampleDatasetKind } from "../lib/api";
 import { AlertTriangle, Check, CheckCircle2, Database, Eye, FolderOpen, Pencil, RefreshCw, Sliders, Sparkles, Trash2, Upload, Wand2, X } from "lucide-react";
 
 export interface DatasetIngestOptions {
@@ -25,7 +25,7 @@ interface DatasetStudioPanelProps {
   datasets: DatasetRecord[];
   activeProject: ProjectRecord | null;
   loading: boolean;
-  onCreateSample: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
+  onCreateSample: (kind: SampleDatasetKind) => Promise<void>;
   onUploadFiles: (name: string, files: FileList, opts: DatasetIngestOptions) => Promise<void>;
   onIngestLocalPath?: (name: string, path: string, opts: DatasetIngestOptions) => Promise<void>;
   onDedupe: (datasetId: string, mode?: "exact" | "phash" | "both" | "group_lock", phashThreshold?: number) => Promise<void>;
@@ -124,12 +124,21 @@ export const DatasetStudioPanel: React.FC<DatasetStudioPanelProps> = ({
           <button className="btn" style={{ fontSize: 11, whiteSpace: "normal", height: "auto", minHeight: 28, padding: "4px 6px", justifyContent: "center" }} disabled={loading} onClick={() => onCreateSample("tabular_reg_synth")}>
             Tabular Reg
           </button>
+          <button className="btn" style={{ fontSize: 11, whiteSpace: "normal", height: "auto", minHeight: 28, padding: "4px 6px", justifyContent: "center" }} disabled={loading} onClick={() => onCreateSample("det_boxes")}>
+            Det Boxes
+          </button>
+          <button className="btn" style={{ fontSize: 11, whiteSpace: "normal", height: "auto", minHeight: 28, padding: "4px 6px", justifyContent: "center" }} disabled={loading} onClick={() => onCreateSample("seg_masks")}>
+            Seg Masks
+          </button>
+          <button className="btn" style={{ fontSize: 11, whiteSpace: "normal", height: "auto", minHeight: 28, padding: "4px 6px", justifyContent: "center" }} disabled={loading} onClick={() => onCreateSample("audio_waves")}>
+            Audio WAV
+          </button>
         </div>
       </div>
 
       <div style={{ padding: 9, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
         <div style={{ fontWeight: 600, fontSize: 11.5, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-          <Upload size={12} color="var(--cyan)" style={{ flexShrink: 0 }} /> <span>Upload Dataset (ZIP, Images, CSV, JSONL)</span>
+          <Upload size={12} color="var(--cyan)" style={{ flexShrink: 0 }} /> <span>Upload Dataset (ZIP, Images, WAV, YOLO/COCO/VOC, CSV)</span>
         </div>
         <input
           className="input-field"

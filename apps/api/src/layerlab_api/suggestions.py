@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 import copy
+import threading
 import time
 from typing import Any
 
 from .engine import CatalogIndex, IncrementalShapeEngine, default_catalog
 from .engine.dim import dim_as_int, format_shape
 from .engine.evaluator import evaluate_node
+
+_ENGINE_TLS = threading.local()
+
+
+def _get_engine(catalog: CatalogIndex) -> IncrementalShapeEngine:
+    if catalog is default_catalog:
+        eng = getattr(_ENGINE_TLS, "engine", None)
+        if eng is None:
+            eng = IncrementalShapeEngine(catalog)
+            _ENGINE_TLS.engine = eng
+        return eng
+    return IncrementalShapeEngine(catalog)
 
 
 def _default_arch_params_for_spec(
@@ -349,7 +362,7 @@ def suggest_ghosts(
 ) -> dict[str, Any]:
     """Depth-3 width-3 beam search generating shape-validated Ghost Tree (PRD §10 & FR-M05)."""
     t0 = time.perf_counter()
-    engine = IncrementalShapeEngine(catalog)
+    engine = _get_engine(catalog)
     base_eval = engine.evaluate(graph, task_card)
     base_params = int(base_eval.get("total_params", 0))
     base_flops = float(base_eval.get("total_flops", 0.0))
@@ -419,7 +432,7 @@ def suggest_ghosts(
     candidate_pool: list[dict[str, Any]] = []
     excluded_count = 0
     for desc in catalog.layers:
-        if desc["category"] == "input":
+        if desc["category"] in ("input", "custom"):
             continue
         if desc.get("phase") == "P8" and target_task not in ("object_detection", "semantic_segmentation", "audio_classification"):
             continue
@@ -431,7 +444,10 @@ def suggest_ghosts(
             if is_edge_insert or len(desc["ports"]["outputs"]) == 0:
                 excluded_count += 1
                 continue
-            if task_card and desc["id"] != task_card.get("required_head"):
+            head_ok = task_card is None or desc["id"] == task_card.get("required_head") or (
+                target_task == "audio_classification" and desc["id"] == "head_audio_classification"
+            )
+            if not head_ok:
                 excluded_count += 1
                 continue
         if mod_tag and mod_tag not in desc.get("tasks", []) and desc["category"] not in ("activation", "regularization", "norm", "linear", "reshape"):

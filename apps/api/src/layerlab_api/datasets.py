@@ -7,7 +7,9 @@ import math
 import os
 import random
 import re
+import struct
 import uuid
+import wave
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path, PurePosixPath
@@ -364,6 +366,8 @@ def _build_preprocess_and_profile(
         layout = "BCL"
         audio_len = max(1024, max_seq_len * 250)
         input_shape = ["B", 1, audio_len]
+        sr_list = [int(it.get("sample_rate", 16000)) for it in detected["items"] if it.get("sample_rate")]
+        sample_rate = max(4000, sr_list[0]) if sr_list else 16000
         preprocess = {
             "task": task,
             "modality": modality,
@@ -376,6 +380,10 @@ def _build_preprocess_and_profile(
             "mean": [0.0],
             "std": [1.0],
             "max_length": audio_len,
+            "audio_sample_rate": sample_rate,
+            "n_fft": 400,
+            "hop_length": 160,
+            "n_mels": 64,
             "vocab_size": 2,
             "token_to_id": {"<pad>": 0, "<unk>": 1},
             "feature_names": [],
@@ -1124,6 +1132,111 @@ def create_sample_dataset(db: ProjectDatabase, kind: str = "vision_shapes", *, o
             [("tabular.csv", buf.getvalue().encode("utf-8"))],
             override_modality="tabular",
             override_task="tabular_regression" if is_reg else "tabular_classification",
+            owner_id=owner_id,
+        )
+
+    if kind == "det_boxes":
+        rng = random.Random(42)
+        det_classes = ["square", "circle", "triangle"]
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            zf.writestr("classes.txt", "\n".join(det_classes) + "\n")
+            for idx in range(36):
+                cid = idx % 3
+                size = 64
+                im = Image.new("RGB", (size, size), (18 + (idx * 7) % 30, 22, 34))
+                draw = ImageDraw.Draw(im)
+                bw = rng.randint(18, 28)
+                bh = rng.randint(18, 28)
+                x0 = rng.randint(6, size - bw - 6)
+                y0 = rng.randint(6, size - bh - 6)
+                x1, y1 = x0 + bw, y0 + bh
+                if cid == 0:
+                    draw.rectangle([x0, y0, x1, y1], fill=(240, 95, 90), outline=(255, 220, 200))
+                elif cid == 1:
+                    draw.ellipse([x0, y0, x1, y1], fill=(80, 215, 165), outline=(210, 255, 240))
+                else:
+                    draw.polygon([((x0 + x1) // 2, y0), (x1, y1), (x0, y1)], fill=(95, 165, 250), outline=(220, 235, 255))
+                ibuf = io.BytesIO()
+                im.save(ibuf, format="PNG")
+                zf.writestr(f"images/det_{idx:03d}.png", ibuf.getvalue())
+                cx = round((x0 + x1) / (2.0 * size), 4)
+                cy = round((y0 + y1) / (2.0 * size), 4)
+                nw = round(bw / float(size), 4)
+                nh = round(bh / float(size), 4)
+                zf.writestr(f"labels/det_{idx:03d}.txt", f"{cid} {cx} {cy} {nw} {nh}\n")
+        return ingest_uploaded_dataset(
+            db,
+            "Sample Object Detection (YOLO Boxes, 3-Class)",
+            [("det_sample.zip", zbuf.getvalue())],
+            target_image_size=64,
+            owner_id=owner_id,
+        )
+
+    if kind == "seg_masks":
+        rng = random.Random(42)
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            for idx in range(36):
+                size = 48
+                im = Image.new("RGB", (size, size), (22, 28 + (idx * 5) % 24, 42))
+                mask = Image.new("L", (size, size), 0)
+                draw_i = ImageDraw.Draw(im)
+                draw_m = ImageDraw.Draw(mask)
+                r_out = rng.randint(12, 17)
+                cx = rng.randint(r_out + 2, size - r_out - 2)
+                cy = rng.randint(r_out + 2, size - r_out - 2)
+                if idx % 2 == 0:
+                    draw_i.rectangle([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=(70, 185, 230))
+                    draw_m.rectangle([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=1)
+                else:
+                    draw_i.ellipse([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=(235, 165, 70))
+                    draw_m.ellipse([cx - r_out, cy - r_out, cx + r_out, cy + r_out], fill=1)
+                rc = max(4, r_out // 2)
+                draw_i.ellipse([cx - rc, cy - rc, cx + rc, cy + rc], fill=(245, 90, 130))
+                draw_m.ellipse([cx - rc, cy - rc, cx + rc, cy + rc], fill=2)
+                ibuf, mbuf = io.BytesIO(), io.BytesIO()
+                im.save(ibuf, format="PNG")
+                mask.save(mbuf, format="PNG")
+                zf.writestr(f"images/seg_{idx:03d}.png", ibuf.getvalue())
+                zf.writestr(f"masks/seg_{idx:03d}.png", mbuf.getvalue())
+        return ingest_uploaded_dataset(
+            db,
+            "Sample Semantic Segmentation (3-Class Masks)",
+            [("seg_sample.zip", zbuf.getvalue())],
+            target_image_size=48,
+            owner_id=owner_id,
+        )
+
+    if kind == "audio_waves":
+        rng = random.Random(42)
+        sr = 16000
+        nframes = 16000
+        cls_freqs = [("low_hum", 220.0), ("mid_tone", 660.0), ("high_chirp", 1320.0)]
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w") as zf:
+            for cls_name, base_hz in cls_freqs:
+                for idx in range(10):
+                    hz = base_hz + rng.uniform(-18.0, 18.0)
+                    wbuf = io.BytesIO()
+                    with wave.open(wbuf, "wb") as wf:
+                        wf.setnchannels(1)
+                        wf.setsampwidth(2)
+                        wf.setframerate(sr)
+                        pcm = bytearray()
+                        for t in range(nframes):
+                            env = 0.7 + 0.3 * math.sin(2.0 * math.pi * 2.0 * t / sr)
+                            sample = int(12000 * env * math.sin(2.0 * math.pi * hz * t / sr))
+                            pcm.extend(struct.pack("<h", sample))
+                        wf.writeframes(bytes(pcm))
+                    zf.writestr(f"{cls_name}/{cls_name}_{idx:02d}.wav", wbuf.getvalue())
+        return ingest_uploaded_dataset(
+            db,
+            "Sample Audio Waveforms (3-Class WAV)",
+            [("audio_sample.zip", zbuf.getvalue())],
+            override_modality="audio",
+            override_task="audio_classification",
+            max_seq_len=64,
             owner_id=owner_id,
         )
 

@@ -118,6 +118,12 @@ export const App: React.FC = () => {
   const [ariaAnnouncement, setAriaAnnouncement] = useState<string>("");
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [focusNodeReq, setFocusNodeReq] = useState<{ nodeId: string; seq: number } | null>(null);
+  const handleJumpToNode = useCallback((id: string) => {
+    setSelectedIds([id]);
+    setFocusNodeReq((prev) => ({ nodeId: id, seq: (prev?.seq ?? 0) + 1 }));
+    setAriaAnnouncement(`Selected and focused block ${id}`);
+  }, []);
   const [railTab, setRailTab] = useState<RailTab>("catalog");
   const [leftOpen, setLeftOpen] = useState<boolean>(() => window.innerWidth >= 1020);
   const [rightOpen, setRightOpen] = useState<boolean>(() => window.innerWidth >= 1120);
@@ -1301,7 +1307,7 @@ export const App: React.FC = () => {
         <div className="topbar-group">
           <div className="brand-pill">
             <span className="brand-mark">
-              <Box size={14} />
+              <img src="/icon-192.png" alt="" className="brand-icon" width={24} height={24} />
             </span>
             <span>LayerLab</span>
           </div>
@@ -1816,6 +1822,7 @@ export const App: React.FC = () => {
                   propActiveNodeId={propActiveNodeId}
                   propNodeHealth={propNodeHealth}
                   onTriggerCopilotPreset={handleTriggerCopilotPreset}
+                  focusRequest={focusNodeReq}
                 />
               </div>
             )}
@@ -1835,6 +1842,7 @@ export const App: React.FC = () => {
                   onAutoStructure={() => void handleAutoStructure()}
                   onToggleAllFrames={() => void handleToggleAllFrames()}
                   onToggleFrameFold={handleToggleFrameFold}
+                  focusRequest={focusNodeReq}
                 />
               </div>
             )}
@@ -1864,7 +1872,7 @@ export const App: React.FC = () => {
             onExportBundle={handleExportBundle}
             onExportOnnx={handleExportOnnx}
             onExportHtml={handleExportHtml}
-            onSelectNode={(id) => setSelectedIds([id])}
+            onSelectNode={handleJumpToNode}
             expanded={bottomExpanded}
             onToggleExpand={() => setBottomExpanded((e) => !e)}
             onStartResize={startPaneResize("bottom")}
@@ -1918,7 +1926,7 @@ export const App: React.FC = () => {
             codeLoading={codeLoading}
             diffText={diffText}
             ladderReport={ladderReport}
-            onSelectNode={(id) => setSelectedIds([id])}
+            onSelectNode={handleJumpToNode}
             onUpdateParam={handleUpdateParam}
             onUpdateNotes={handleUpdateNotes}
             onAppendNextLayer={handleAppendNextLayer}

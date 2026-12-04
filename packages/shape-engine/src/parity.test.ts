@@ -132,4 +132,58 @@ describe("Shape Engine — Golden 500+ Suite & Properties", () => {
     const unified = unifySingleSymbol(dAdd(dMul(dInt(2), dSym("T")), dInt(4)), 20);
     expect(unified).toEqual({ T: 8 });
   });
+
+  it("evaluates expanded 98-layer catalog (audio mel, SE, shuffle, RoPE, SwiGLU, VAE)", () => {
+    const engine = new IncrementalShapeEngine();
+    const audioGraph = {
+      nodes: [
+        { id: "in1", catalog_id: "input_audio", catalog_version: "1.0.0", arch_params: { channels: 1, length: 1600 }, position: { x: 0, y: 0 } },
+        { id: "mel", catalog_id: "mel_spectrogram", catalog_version: "1.0.0", arch_params: { n_fft: 64, hop_length: 32, n_mels: 16 }, position: { x: 100, y: 0 } },
+        { id: "c2", catalog_id: "conv2d", catalog_version: "1.0.0", arch_params: { out_channels: 8, kernel_size: [3, 3], stride: [1, 1], padding: [1, 1] }, position: { x: 200, y: 0 } },
+        { id: "se", catalog_id: "se_block", catalog_version: "1.0.0", arch_params: { reduction: 4 }, position: { x: 300, y: 0 } },
+        { id: "cs", catalog_id: "channel_shuffle", catalog_version: "1.0.0", arch_params: { groups: 2 }, position: { x: 400, y: 0 } },
+        { id: "ls", catalog_id: "layer_scale", catalog_version: "1.0.0", arch_params: {}, position: { x: 500, y: 0 } },
+        { id: "gap", catalog_id: "global_avg_pool2d", catalog_version: "1.0.0", arch_params: { flatten_out: true }, position: { x: 600, y: 0 } },
+        { id: "ah", catalog_id: "head_audio_classification", catalog_version: "1.0.0", arch_params: { num_classes: 6 }, position: { x: 700, y: 0 } },
+      ],
+      edges: [
+        { id: "e1", from_node: "in1", from_port: "out", to_node: "mel", to_port: "in" },
+        { id: "e2", from_node: "mel", from_port: "out", to_node: "c2", to_port: "in" },
+        { id: "e3", from_node: "c2", from_port: "out", to_node: "se", to_port: "in" },
+        { id: "e4", from_node: "se", from_port: "out", to_node: "cs", to_port: "in" },
+        { id: "e5", from_node: "cs", from_port: "out", to_node: "ls", to_port: "in" },
+        { id: "e6", from_node: "ls", from_port: "out", to_node: "gap", to_port: "in" },
+        { id: "e7", from_node: "gap", from_port: "out", to_node: "ah", to_port: "in" },
+      ],
+      frames: [],
+    } as unknown as GraphDocument;
+    const rAud = engine.evaluate(audioGraph, null);
+    expect(rAud.valid).toBe(true);
+    expect(dimAsInt(rAud.nodes["mel"].outputs["out"].dims[2])).toBe(16);
+    expect(dimAsInt(rAud.nodes["mel"].outputs["out"].dims[3])).toBe(49);
+    expect(dimAsInt(rAud.nodes["ah"].outputs["out"].dims[1])).toBe(6);
+
+    const llmGraph = {
+      nodes: [
+        { id: "in1", catalog_id: "input_sequence", catalog_version: "1.0.0", arch_params: { seq_len: 16, embed_dim: 32, is_token_ids: true }, position: { x: 0, y: 0 } },
+        { id: "emb", catalog_id: "embedding", catalog_version: "1.0.0", arch_params: { num_embeddings: 128, embedding_dim: 32 }, position: { x: 100, y: 0 } },
+        { id: "rp", catalog_id: "rope", catalog_version: "1.0.0", arch_params: {}, position: { x: 200, y: 0 } },
+        { id: "sw", catalog_id: "swiglu", catalog_version: "1.0.0", arch_params: { hidden_dim: 64 }, position: { x: 300, y: 0 } },
+        { id: "lv", catalog_id: "linear", catalog_version: "1.0.0", arch_params: { out_features: 32 }, position: { x: 400, y: 0 } },
+        { id: "vae", catalog_id: "vae_reparameterize", catalog_version: "1.0.0", arch_params: {}, position: { x: 500, y: 0 } },
+      ],
+      edges: [
+        { id: "e1", from_node: "in1", from_port: "out", to_node: "emb", to_port: "in" },
+        { id: "e2", from_node: "emb", from_port: "out", to_node: "rp", to_port: "in" },
+        { id: "e3", from_node: "rp", from_port: "out", to_node: "sw", to_port: "in" },
+        { id: "e4", from_node: "sw", from_port: "out", to_node: "lv", to_port: "in" },
+        { id: "e5", from_node: "sw", from_port: "out", to_node: "vae", to_port: "in" },
+        { id: "e6", from_node: "lv", from_port: "out", to_node: "vae", to_port: "logvar" },
+      ],
+      frames: [],
+    } as unknown as GraphDocument;
+    const rLlm = engine.evaluate(llmGraph, null);
+    expect(rLlm.valid).toBe(true);
+    expect(rLlm.nodes["sw"].params_count).toBe(3 * 32 * 64);
+  });
 });

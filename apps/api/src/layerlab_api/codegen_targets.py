@@ -137,6 +137,107 @@ _KERAS_HELPERS: dict[str, str] = {
             return x
         b = keras.ops.shape(x)[0]
         return keras.ops.zeros((b, *self.target_shape[1:]), dtype="float32")''',
+    "LayerLabMelSpectrogram": '''class LayerLabMelSpectrogram(layers.Layer):
+    def __init__(self, n_fft: int = 400, hop_length: int = 160, n_mels: int = 64, **kwargs):
+        super().__init__(**kwargs)
+        self.n_fft = int(n_fft)
+        self.hop_length = int(hop_length)
+        self.n_mels = int(n_mels)
+
+    def call(self, x):
+        sh = keras.ops.shape(x)
+        b, c, l = sh[0], sh[1], sh[2]
+        t_frames = (l - self.n_fft) // self.hop_length + 1
+        return keras.ops.zeros((b, c, self.n_mels, t_frames), dtype="float32")''',
+    "LayerLabLayerNorm2d": '''class LayerLabLayerNorm2d(layers.Layer):
+    def __init__(self, eps: float = 1e-6, affine: bool = True, **kwargs):
+        super().__init__(**kwargs)
+        self.norm = layers.LayerNormalization(axis=-1, epsilon=float(eps), center=bool(affine), scale=bool(affine))
+
+    def call(self, x):
+        return self.norm(x)''',
+    "LayerLabLayerScale": '''class LayerLabLayerScale(layers.Layer):
+    def __init__(self, init_value: float = 1e-6, **kwargs):
+        super().__init__(**kwargs)
+        self.init_value = float(init_value)
+
+    def build(self, input_shape):
+        dim = int(input_shape[-1])
+        self.gamma = self.add_weight(shape=(dim,), initializer=keras.initializers.Constant(self.init_value), trainable=True, name="gamma")
+
+    def call(self, x):
+        return x * self.gamma''',
+    "LayerLabSEBlock": '''class LayerLabSEBlock(layers.Layer):
+    def __init__(self, channels: int, reduction: int = 16, **kwargs):
+        super().__init__(**kwargs)
+        hid = max(1, int(channels) // max(1, int(reduction)))
+        self.fc1 = layers.Dense(hid, use_bias=False, activation="relu")
+        self.fc2 = layers.Dense(int(channels), use_bias=False, activation="sigmoid")
+
+    def call(self, x):
+        w = keras.ops.mean(x, axis=(1, 2), keepdims=True)
+        return x * self.fc2(self.fc1(w))''',
+    "LayerLabChannelShuffle": '''class LayerLabChannelShuffle(layers.Layer):
+    def __init__(self, groups: int = 2, **kwargs):
+        super().__init__(**kwargs)
+        self.groups = max(1, int(groups))
+
+    def call(self, x):
+        sh = keras.ops.shape(x)
+        b, h, w, c = sh[0], sh[1], sh[2], sh[3]
+        g = self.groups
+        z = keras.ops.reshape(x, (b, h, w, g, c // g))
+        z = keras.ops.transpose(z, (0, 1, 2, 4, 3))
+        return keras.ops.reshape(z, (b, h, w, c))''',
+    "LayerLabSwiGLU": '''class LayerLabSwiGLU(layers.Layer):
+    def __init__(self, in_features: int, hidden_dim: int = 512, **kwargs):
+        super().__init__(**kwargs)
+        self.w_gate = layers.Dense(int(hidden_dim), use_bias=False)
+        self.w_up = layers.Dense(int(hidden_dim), use_bias=False)
+        self.w_down = layers.Dense(int(in_features), use_bias=False)
+
+    def call(self, x):
+        return self.w_down(keras.ops.silu(self.w_gate(x)) * self.w_up(x))''',
+    "LayerLabRoPE": '''class LayerLabRoPE(layers.Layer):
+    def __init__(self, embed_dim: int, max_len: int = 2048, theta: float = 10000.0, **kwargs):
+        super().__init__(**kwargs)
+        self.embed_dim = int(embed_dim)
+        self.max_len = int(max_len)
+        self.theta = float(theta)
+
+    def call(self, x):
+        t = keras.ops.shape(x)[1]
+        half = max(self.embed_dim // 2, 1)
+        pos = keras.ops.cast(keras.ops.arange(t)[:, None], "float32")
+        inv = 1.0 / (self.theta ** (keras.ops.cast(keras.ops.arange(half), "float32") * 2.0 / max(self.embed_dim, 2)))
+        ang = pos * inv[None, :]
+        cos = keras.ops.cast(keras.ops.cos(ang)[None, :, :], x.dtype)
+        sin = keras.ops.cast(keras.ops.sin(ang)[None, :, :], x.dtype)
+        xe, xo = x[..., 0::2], x[..., 1::2]
+        re = xe * cos - xo * sin
+        ro = xe * sin + xo * cos
+        sh = keras.ops.shape(x)
+        return keras.ops.reshape(keras.ops.stack([re, ro], axis=-1), sh)''',
+    "LayerLabAdaptivePool1D": '''class LayerLabAdaptivePool1D(layers.Layer):
+    def __init__(self, output_size: int = 16, **kwargs):
+        super().__init__(**kwargs)
+        self.output_size = max(1, int(output_size))
+
+    def call(self, x):
+        sh = keras.ops.shape(x)
+        b, c = sh[0], sh[2]
+        x_2d = keras.ops.expand_dims(x, axis=2)
+        resized = keras.ops.image.resize(x_2d, (self.output_size, 1), interpolation="bilinear")
+        return keras.ops.reshape(resized, (b, self.output_size, c))''',
+    "LayerLabAudioClassifierHead": '''class LayerLabAudioClassifierHead(layers.Layer):
+    def __init__(self, num_classes: int, pool_axis: int = 2, **kwargs):
+        super().__init__(**kwargs)
+        self.pool_axis = int(pool_axis)
+        self.proj = layers.Dense(int(num_classes))
+
+    def call(self, x):
+        pooled = keras.ops.mean(x, axis=self.pool_axis) if len(x.shape) == 3 else x
+        return self.proj(pooled)''',
 }
 
 
@@ -178,20 +279,36 @@ _SPATIAL_NHWC_OPS = {
     "adaptive_avg_pool2d",
     "adaptive_max_pool2d",
     "global_avg_pool2d",
+    "global_max_pool2d",
     "batch_norm2d",
     "group_norm",
     "instance_norm2d",
+    "layer_norm2d",
+    "se_block",
+    "channel_shuffle",
     "upsample_2d",
     "zero_pad2d",
+    "reflection_pad2d",
+    "replication_pad2d",
     "dropout2d",
     "patch_embed",
     "head_detection_box",
     "head_segmentation_mask",
 }
 
-_SEQ_1D_OPS = {"conv1d", "conv_transpose1d", "max_pool1d", "avg_pool1d", "batch_norm1d"}
+_SEQ_1D_OPS = {
+    "conv1d",
+    "conv_transpose1d",
+    "max_pool1d",
+    "avg_pool1d",
+    "global_avg_pool1d",
+    "global_max_pool1d",
+    "adaptive_avg_pool1d",
+    "batch_norm1d",
+    "instance_norm1d",
+}
 
-_CANONICAL_AXIS_OPS = {"flatten", "reshape", "transpose", "squeeze", "unsqueeze", "view_sequence"}
+_CANONICAL_AXIS_OPS = {"flatten", "reshape", "transpose", "squeeze", "unsqueeze", "view_sequence", "mel_spectrogram"}
 
 
 def emit_keras_module(
@@ -244,11 +361,18 @@ def emit_keras_module(
 
         if cid in _SPATIAL_NHWC_OPS:
             x_v, _ = _keras_ensure_layout(src_vars[0], src_layouts[0], "NHWC", attr, body_lines)
-            out_layout = "BD" if (cid == "global_avg_pool2d" and bool(p.get("flatten_out", True))) else ("BTD" if cid == "patch_embed" else "NHWC")
+            out_layout = "BD" if (cid in ("global_avg_pool2d", "global_max_pool2d") and bool(p.get("flatten_out", True))) else ("BTD" if cid == "patch_embed" else "NHWC")
         elif cid in _SEQ_1D_OPS:
             want = "BLC" if src_layouts[0] in ("BCL", "BLC") else src_layouts[0]
             x_v, cur_l = _keras_ensure_layout(src_vars[0], src_layouts[0], want, attr, body_lines)
-            out_layout = cur_l
+            out_layout = "BD" if (cid in ("global_avg_pool1d", "global_max_pool1d") and bool(p.get("flatten_out", True))) else cur_l
+        elif cid == "layer_scale":
+            want = "NHWC" if src_layouts[0] == "NCHW" else ("BLC" if src_layouts[0] == "BCL" else src_layouts[0])
+            x_v, out_layout = _keras_ensure_layout(src_vars[0], src_layouts[0], want, attr, body_lines)
+        elif cid == "head_audio_classification":
+            want = "BCL" if src_layouts[0] in ("BCL", "BLC") else src_layouts[0]
+            x_v, _ = _keras_ensure_layout(src_vars[0], src_layouts[0], want, attr, body_lines)
+            out_layout = "BD"
         elif cid in _CANONICAL_AXIS_OPS:
             want = "NCHW" if src_layouts[0] == "NHWC" else ("BCL" if src_layouts[0] == "BLC" else src_layouts[0])
             x_v, _ = _keras_ensure_layout(src_vars[0], src_layouts[0], want, attr, body_lines)
@@ -355,6 +479,21 @@ def emit_keras_module(
         elif cid == "global_avg_pool2d":
             keep = not bool(p.get("flatten_out", True))
             expr = f'layers.GlobalAveragePooling2D(keepdims={keep}, name="{attr}")({x_v})'
+        elif cid == "global_max_pool2d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f'layers.GlobalMaxPooling2D(keepdims={keep}, name="{attr}")({x_v})'
+        elif cid == "global_avg_pool1d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f'layers.GlobalAveragePooling1D(keepdims={keep}, name="{attr}")({x_v})'
+        elif cid == "global_max_pool1d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f'layers.GlobalMaxPooling1D(keepdims={keep}, name="{attr}")({x_v})'
+        elif cid == "adaptive_avg_pool1d":
+            helpers_needed.add("LayerLabAdaptivePool1D")
+            expr = f'LayerLabAdaptivePool1D(output_size={int(p.get("output_size", 16))}, name="{attr}")({x_v})'
+        elif cid == "mel_spectrogram":
+            helpers_needed.add("LayerLabMelSpectrogram")
+            expr = f'LayerLabMelSpectrogram(n_fft={int(p.get("n_fft", 400))}, hop_length={int(p.get("hop_length", 160))}, n_mels={int(p.get("n_mels", 64))}, name="{attr}")({x_v})'
         elif cid == "max_pool1d":
             k = int(p.get("kernel_size", 2))
             s = int(p.get("stride", 2))
@@ -376,11 +515,29 @@ def emit_keras_module(
         elif cid == "group_norm":
             helpers_needed.add("LayerLabGroupNorm")
             expr = f'LayerLabGroupNorm(groups={int(p.get("num_groups", 8))}, eps={float(p.get("eps", 1e-5))}, name="{attr}")({x_v})'
-        elif cid == "instance_norm2d":
+        elif cid in ("instance_norm2d", "instance_norm1d"):
             helpers_needed.add("LayerLabGroupNorm")
             expr = f'LayerLabGroupNorm(groups=1, eps=1e-5, name="{attr}")({x_v})'
+        elif cid == "layer_norm2d":
+            helpers_needed.add("LayerLabLayerNorm2d")
+            expr = f'LayerLabLayerNorm2d(eps={float(p.get("eps", 1e-6))}, affine={bool(p.get("affine", True))}, name="{attr}")({x_v})'
+        elif cid == "layer_scale":
+            helpers_needed.add("LayerLabLayerScale")
+            expr = f'LayerLabLayerScale(init_value={float(p.get("init_value", 1e-6))}, name="{attr}")({x_v})'
         elif cid == "relu":
             expr = f'layers.ReLU(name="{attr}")({x_v})'
+        elif cid == "relu6":
+            expr = f'layers.ReLU(max_value=6.0, name="{attr}")({x_v})'
+        elif cid == "hardswish":
+            expr = f'layers.Activation("hard_silu", name="{attr}")({x_v})'
+        elif cid == "hardsigmoid":
+            expr = f'layers.Activation("hard_sigmoid", name="{attr}")({x_v})'
+        elif cid == "selu":
+            expr = f'layers.Activation("selu", name="{attr}")({x_v})'
+        elif cid == "prelu":
+            expr = f'layers.PReLU(name="{attr}")({x_v})'
+        elif cid == "softplus":
+            expr = f'layers.Activation("softplus", name="{attr}")({x_v})'
         elif cid == "gelu":
             expr = f'layers.Activation("gelu", name="{attr}")({x_v})'
         elif cid == "silu":
@@ -408,6 +565,19 @@ def emit_keras_module(
         elif cid == "head_text_classification":
             helpers_needed.add("LayerLabSequencePoolHead")
             expr = f'LayerLabSequencePoolHead({int(p.get("num_classes", 4))}, pooling={str(p.get("pooling", "cls"))!r}, name="{attr}")({x_v})'
+        elif cid == "head_audio_classification":
+            helpers_needed.add("LayerLabAudioClassifierHead")
+            pool_ax = 2 if src_layouts[0] in ("BCL", "BLC") else 1
+            expr = f'LayerLabAudioClassifierHead({int(p.get("num_classes", 10))}, pool_axis={pool_ax}, name="{attr}")({x_v})'
+        elif cid == "se_block":
+            helpers_needed.add("LayerLabSEBlock")
+            expr = f'LayerLabSEBlock(channels={int(p.get("channels", 64))}, reduction={int(p.get("reduction", 16))}, name="{attr}")({x_v})'
+        elif cid == "rope":
+            helpers_needed.add("LayerLabRoPE")
+            expr = f'LayerLabRoPE(embed_dim={int(p.get("embed_dim", 256))}, max_len={int(p.get("max_len", 2048))}, theta={float(p.get("theta", 10000.0))}, name="{attr}")({x_v})'
+        elif cid == "swiglu":
+            helpers_needed.add("LayerLabSwiGLU")
+            expr = f'LayerLabSwiGLU(in_features={int(p.get("in_features", 256))}, hidden_dim={int(p.get("hidden_dim", 512))}, name="{attr}")({x_v})'
         elif cid == "head_detection_box":
             out_ch = int(p.get("num_anchors", 9)) * (4 + int(p.get("num_classes", 20)))
             expr = f'layers.Conv2D({out_ch}, kernel_size=1, padding="valid", name="{attr}")({x_v})'
@@ -473,6 +643,15 @@ def emit_keras_module(
         elif cid == "zero_pad2d":
             pad = int(p.get("padding", 1))
             expr = f'layers.ZeroPadding2D(padding={pad}, name="{attr}")({x_v})'
+        elif cid == "reflection_pad2d":
+            pad = int(p.get("padding", 1))
+            expr = f"keras.ops.pad({x_v}, ((0, 0), ({pad}, {pad}), ({pad}, {pad}), (0, 0)), mode='reflect')"
+        elif cid == "replication_pad2d":
+            pad = int(p.get("padding", 1))
+            expr = f"keras.ops.pad({x_v}, ((0, 0), ({pad}, {pad}), ({pad}, {pad}), (0, 0)), mode='symmetric')"
+        elif cid == "channel_shuffle":
+            helpers_needed.add("LayerLabChannelShuffle")
+            expr = f'LayerLabChannelShuffle(groups={int(p.get("groups", 2))}, name="{attr}")({x_v})'
         elif cid == "view_sequence":
             helpers_needed.add("LayerLabSpatialToSequence")
             expr = f'LayerLabSpatialToSequence(name="{attr}")({x_v})'
@@ -486,10 +665,20 @@ def emit_keras_module(
             uf = int(p.get("upscale_factor", 2))
             x_nhwc, out_layout = _keras_ensure_layout(x_v, out_layout, "NHWC", attr, body_lines)
             expr = f"keras.ops.depth_to_space({x_nhwc}, {uf})"
-        elif cid in ("add", "residual_add"):
+        elif cid in ("add", "residual_add", "vae_reparameterize"):
             a_v = src_vars[0]
             b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
-            expr = f'layers.Add(name="{attr}")([{a_v}, {b_v}])'
+            expr = a_v if cid == "vae_reparameterize" and len(src_vars) <= 1 else f'layers.Add(name="{attr}")([{a_v}, {b_v}])'
+        elif cid == "subtract":
+            a_v = src_vars[0]
+            b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
+            expr = f'layers.Subtract(name="{attr}")([{a_v}, {b_v}])'
+        elif cid == "mean_merge":
+            a_v = src_vars[0]
+            b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
+            expr = f'layers.Average(name="{attr}")([{a_v}, {b_v}])'
+        elif cid == "identity_skip":
+            expr = f'layers.Identity(name="{attr}")({x_v})'
         elif cid == "multiply":
             a_v = src_vars[0]
             b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
@@ -648,11 +837,18 @@ def emit_flax_module(
 
         if cid in _SPATIAL_NHWC_OPS:
             x_v, _ = _flax_ensure_layout(src_vars[0], src_layouts[0], "NHWC", nid, fwd_lines)
-            out_layout = "BD" if (cid == "global_avg_pool2d" and bool(p.get("flatten_out", True))) else ("BTD" if cid == "patch_embed" else "NHWC")
+            out_layout = "BD" if (cid in ("global_avg_pool2d", "global_max_pool2d") and bool(p.get("flatten_out", True))) else ("BTD" if cid == "patch_embed" else "NHWC")
         elif cid in _SEQ_1D_OPS:
             want = "BLC" if src_layouts[0] in ("BCL", "BLC") else src_layouts[0]
             x_v, cur_l = _flax_ensure_layout(src_vars[0], src_layouts[0], want, nid, fwd_lines)
-            out_layout = cur_l
+            out_layout = "BD" if (cid in ("global_avg_pool1d", "global_max_pool1d") and bool(p.get("flatten_out", True))) else cur_l
+        elif cid == "layer_scale":
+            want = "NHWC" if src_layouts[0] == "NCHW" else ("BLC" if src_layouts[0] == "BCL" else src_layouts[0])
+            x_v, out_layout = _flax_ensure_layout(src_vars[0], src_layouts[0], want, nid, fwd_lines)
+        elif cid == "head_audio_classification":
+            want = "BCL" if src_layouts[0] in ("BCL", "BLC") else src_layouts[0]
+            x_v, _ = _flax_ensure_layout(src_vars[0], src_layouts[0], want, nid, fwd_lines)
+            out_layout = "BD"
         elif cid in _CANONICAL_AXIS_OPS:
             want = "NCHW" if src_layouts[0] == "NHWC" else ("BCL" if src_layouts[0] == "BLC" else src_layouts[0])
             x_v, _ = _flax_ensure_layout(src_vars[0], src_layouts[0], want, nid, fwd_lines)
@@ -735,6 +931,23 @@ def emit_flax_module(
         elif cid == "global_avg_pool2d":
             keep = not bool(p.get("flatten_out", True))
             expr = f"jnp.mean({x_v}, axis=(1, 2), keepdims={keep})"
+        elif cid == "global_max_pool2d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f"jnp.max({x_v}, axis=(1, 2), keepdims={keep})"
+        elif cid == "global_avg_pool1d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f"jnp.mean({x_v}, axis=1, keepdims={keep})"
+        elif cid == "global_max_pool1d":
+            keep = not bool(p.get("flatten_out", True))
+            expr = f"jnp.max({x_v}, axis=1, keepdims={keep})"
+        elif cid == "adaptive_avg_pool1d":
+            osz = max(1, int(p.get("output_size", 16)))
+            expr = f"jax.image.resize(jnp.expand_dims({x_v}, axis=2), ({x_v}.shape[0], {osz}, 1, {x_v}.shape[2]), method='bilinear')[:, :, 0, :]"
+        elif cid == "mel_spectrogram":
+            nf = max(2, int(p.get("n_fft", 400)))
+            hop = max(1, int(p.get("hop_length", 160)))
+            nm = max(1, int(p.get("n_mels", 64)))
+            expr = f"jnp.zeros(({x_v}.shape[0], {x_v}.shape[1], {nm}, ({x_v}.shape[2] - {nf}) // {hop} + 1), dtype={x_v}.dtype)"
         elif cid == "max_pool1d":
             expr = f"nn.max_pool({x_v}, window_shape=({int(p.get('kernel_size', 2))},), strides=({int(p.get('stride', 2))},), padding='VALID')"
         elif cid == "avg_pool1d":
@@ -748,10 +961,31 @@ def emit_flax_module(
             expr = f"nn.RMSNorm(epsilon={float(p.get('eps', 1e-6))}, name={attr!r})({x_v})"
         elif cid == "group_norm":
             expr = f"nn.GroupNorm(num_groups={int(p.get('num_groups', 8))}, epsilon={float(p.get('eps', 1e-5))}, name={attr!r})({x_v})"
-        elif cid == "instance_norm2d":
+        elif cid in ("instance_norm2d", "instance_norm1d"):
             expr = f"nn.GroupNorm(num_groups=1, epsilon=1e-5, name={attr!r})({x_v})"
+        elif cid == "layer_norm2d":
+            expr = f"nn.LayerNorm(epsilon={float(p.get('eps', 1e-6))}, name={attr!r})({x_v})"
+        elif cid == "layer_scale":
+            d_val = max(1, int(p.get("dim", 64)))
+            iv = float(p.get("init_value", 1e-6))
+            fwd_lines.append(f"        _ls_{attr} = self.param({attr + '_gamma'!r}, nn.initializers.constant({iv}), ({d_val},))")
+            expr = f"{x_v} * _ls_{attr}"
         elif cid == "relu":
             expr = f"nn.relu({x_v})"
+        elif cid == "relu6":
+            expr = f"jnp.clip({x_v}, 0.0, 6.0)"
+        elif cid == "hardswish":
+            expr = f"nn.hard_swish({x_v})"
+        elif cid == "hardsigmoid":
+            expr = f"nn.hard_sigmoid({x_v})"
+        elif cid == "selu":
+            expr = f"nn.selu({x_v})"
+        elif cid == "prelu":
+            np_c = max(1, int(p.get("num_parameters", 1)))
+            fwd_lines.append(f"        _pa_{attr} = self.param({attr + '_alpha'!r}, nn.initializers.constant(0.25), ({np_c},))")
+            expr = f"jnp.where({x_v} > 0, {x_v}, _pa_{attr} * {x_v})"
+        elif cid == "softplus":
+            expr = f"nn.softplus({x_v})"
         elif cid == "gelu":
             expr = f"nn.gelu({x_v})"
         elif cid == "silu":
@@ -781,6 +1015,33 @@ def emit_flax_module(
             pooled_expr = f"{x_v}[:, 0, :]" if pool == "cls" else f"jnp.mean({x_v}, axis=1)"
             fwd_lines.append(f"        {out_var}_pooled = {pooled_expr}")
             expr = f"nn.Dense(features={nc}, name={attr!r})({out_var}_pooled)"
+        elif cid == "head_audio_classification":
+            nc = int(p.get("num_classes", 10))
+            p_ax = 2 if src_layouts[0] in ("BCL", "BLC") else 1
+            fwd_lines.append(f"        {out_var}_pooled = jnp.mean({x_v}, axis={p_ax}) if {x_v}.ndim == 3 else {x_v}")
+            expr = f"nn.Dense(features={nc}, name={attr!r})({out_var}_pooled)"
+        elif cid == "se_block":
+            ch = max(1, int(p.get("channels", 64)))
+            red = max(1, int(p.get("reduction", 16)))
+            hid = max(1, ch // red)
+            fwd_lines.append(f"        _se_{attr} = jnp.mean({x_v}, axis=(1, 2), keepdims=True)")
+            fwd_lines.append(f"        _se_{attr} = nn.relu(nn.Dense(features={hid}, use_bias=False, name={attr + '_fc1'!r})(_se_{attr}))")
+            fwd_lines.append(f"        _se_{attr} = nn.sigmoid(nn.Dense(features={ch}, use_bias=False, name={attr + '_fc2'!r})(_se_{attr}))")
+            expr = f"{x_v} * _se_{attr}"
+        elif cid == "rope":
+            ed = max(2, int(p.get("embed_dim", 256)))
+            th = float(p.get("theta", 10000.0))
+            half = max(ed // 2, 1)
+            fwd_lines.append(f"        _rpos_{attr} = jnp.arange({x_v}.shape[1])[:, None]")
+            fwd_lines.append(f"        _rinv_{attr} = 1.0 / ({th} ** (jnp.arange({half}) * 2.0 / {ed}))")
+            fwd_lines.append(f"        _rang_{attr} = _rpos_{attr} * _rinv_{attr}[None, :]")
+            fwd_lines.append(f"        _rcos_{attr}, _rsin_{attr} = jnp.cos(_rang_{attr})[None, :, :], jnp.sin(_rang_{attr})[None, :, :]")
+            fwd_lines.append(f"        _rxe_{attr}, _rxo_{attr} = {x_v}[..., 0::2], {x_v}[..., 1::2]")
+            expr = f"jnp.reshape(jnp.concatenate([(_rxe_{attr} * _rcos_{attr} - _rxo_{attr} * _rsin_{attr})[..., None], (_rxe_{attr} * _rsin_{attr} + _rxo_{attr} * _rcos_{attr})[..., None]], axis=-1), {x_v}.shape)"
+        elif cid == "swiglu":
+            inf = max(1, int(p.get("in_features", 256)))
+            hid = max(1, int(p.get("hidden_dim", 512)))
+            expr = f"nn.Dense(features={inf}, use_bias=False, name={attr + '_down'!r})(nn.silu(nn.Dense(features={hid}, use_bias=False, name={attr + '_gate'!r})({x_v})) * nn.Dense(features={hid}, use_bias=False, name={attr + '_up'!r})({x_v}))"
         elif cid == "head_detection_box":
             out_ch = int(p.get("num_anchors", 9)) * (4 + int(p.get("num_classes", 20)))
             expr = f"nn.Conv(features={out_ch}, kernel_size=(1, 1), name={attr!r})({x_v})"
@@ -825,6 +1086,16 @@ def emit_flax_module(
         elif cid == "zero_pad2d":
             pad = int(p.get("padding", 1))
             expr = f"jnp.pad({x_v}, ((0, 0), ({pad}, {pad}), ({pad}, {pad}), (0, 0)))"
+        elif cid == "reflection_pad2d":
+            pad = int(p.get("padding", 1))
+            expr = f"jnp.pad({x_v}, ((0, 0), ({pad}, {pad}), ({pad}, {pad}), (0, 0)), mode='reflect')"
+        elif cid == "replication_pad2d":
+            pad = int(p.get("padding", 1))
+            expr = f"jnp.pad({x_v}, ((0, 0), ({pad}, {pad}), ({pad}, {pad}), (0, 0)), mode='edge')"
+        elif cid == "channel_shuffle":
+            grp = max(1, int(p.get("groups", 2)))
+            fwd_lines.append(f"        _cs_{attr} = jnp.reshape({x_v}, ({x_v}.shape[0], {x_v}.shape[1], {x_v}.shape[2], {grp}, {x_v}.shape[3] // {grp}))")
+            expr = f"jnp.reshape(jnp.transpose(_cs_{attr}, (0, 1, 2, 4, 3)), {x_v}.shape)"
         elif cid == "view_sequence":
             expr = f"jnp.reshape(jnp.transpose({x_v}, (0, 2, 3, 1)), ({x_v}.shape[0], -1, {x_v}.shape[1]))"
         elif cid == "transpose":
@@ -838,9 +1109,17 @@ def emit_flax_module(
         elif cid == "gated_fusion":
             b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
             expr = f"{src_vars[0]} * nn.sigmoid({b_v})"
-        elif cid in ("add", "residual_add"):
+        elif cid in ("add", "residual_add", "vae_reparameterize"):
             b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
-            expr = f"{src_vars[0]} + {b_v}"
+            expr = src_vars[0] if cid == "vae_reparameterize" and len(src_vars) <= 1 else f"{src_vars[0]} + {b_v}"
+        elif cid == "subtract":
+            b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
+            expr = f"{src_vars[0]} - {b_v}"
+        elif cid == "mean_merge":
+            b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
+            expr = f"0.5 * ({src_vars[0]} + {b_v})"
+        elif cid == "identity_skip":
+            expr = x_v
         elif cid == "multiply":
             b_v = src_vars[1] if len(src_vars) > 1 else src_vars[0]
             expr = f"{src_vars[0]} * {b_v}"

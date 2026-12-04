@@ -11,7 +11,7 @@ import type {
 } from "@layerlab/protocol";
 import { CatalogIndex, formatShape } from "@layerlab/shape-engine";
 import { CATEGORY_COLORS } from "../lib/theme";
-import type { DatasetRecord, ProjectRecord, ProjectSummary, TemplateSummary } from "../lib/api";
+import type { DatasetRecord, ProjectRecord, ProjectSummary, SampleDatasetKind, TemplateSummary } from "../lib/api";
 import { DatasetStudioPanel, type DatasetIngestOptions, type DatasetReprofileOptions } from "./DatasetStudioPanel";
 import { AlertCircle, Check, CheckCircle2, Database, Download, FolderKanban, FolderPlus, Layers, Lock, Pencil, Plus, Search, Star, Trash2, Upload, X } from "lucide-react";
 
@@ -31,7 +31,7 @@ interface LeftSidebarProps {
   onSaveDraft: (draft: DatasetDraft) => void;
   datasets: DatasetRecord[];
   datasetLoading: boolean;
-  onCreateSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") => Promise<void>;
+  onCreateSampleDataset: (kind: SampleDatasetKind) => Promise<void>;
   onUploadDataset: (name: string, files: FileList, opts: DatasetIngestOptions) => Promise<void>;
   onIngestLocalDataset?: (name: string, path: string, opts: DatasetIngestOptions) => Promise<void>;
   onDedupeDataset: (datasetId: string, mode?: "exact" | "phash" | "both" | "group_lock", phashThreshold?: number) => Promise<void>;
@@ -110,6 +110,16 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   const [editingProjName, setEditingProjName] = useState("");
   const [confirmDeleteProjId, setConfirmDeleteProjId] = useState<string | null>(null);
   const [busyProjId, setBusyProjId] = useState<string | null>(null);
+  const [hoveredDescId, setHoveredDescId] = useState<string | null>(null);
+  const hoverTimerRef = React.useRef<number | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+      }
+    };
+  }, []);
 
   // Local Dataset Draft form state
   const [draftForm, setDraftForm] = useState<DatasetDraft>(() =>
@@ -183,7 +193,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               ref={searchInputRef}
               className="input-field"
               style={{ paddingLeft: 28 }}
-              placeholder="Search 72 layers... (/)"
+              placeholder={`Search ${catalogIndex.layers.length} layers... (/)`}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               aria-label="Search layer catalog"
@@ -215,6 +225,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
               <div
                 key={layer.id}
                 draggable={compat.compatible}
+                onMouseEnter={() => {
+                  if (hoverTimerRef.current !== null) {
+                    window.clearTimeout(hoverTimerRef.current);
+                  }
+                  setHoveredDescId(null);
+                  hoverTimerRef.current = window.setTimeout(() => {
+                    setHoveredDescId(layer.id);
+                    hoverTimerRef.current = null;
+                  }, 1050);
+                }}
+                onMouseLeave={() => {
+                  if (hoverTimerRef.current !== null) {
+                    window.clearTimeout(hoverTimerRef.current);
+                    hoverTimerRef.current = null;
+                  }
+                  setHoveredDescId((cur) => (cur === layer.id ? null : cur));
+                }}
                 onDragStart={(e) => {
                   if (!compat.compatible) {
                     e.preventDefault();
@@ -228,19 +255,18 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                   border: "1px solid var(--border)",
                   borderLeft: `3px solid ${compat.compatible ? accent : "var(--border)"}`,
                   borderRadius: 8,
-                  padding: "8px 9px",
+                  padding: "7px 9px",
                   background: compat.compatible ? "var(--elevated)" : "var(--bg)",
                   opacity: compat.compatible ? 1 : 0.52,
                   cursor: compat.compatible ? "grab" : "not-allowed",
                 }}
-                title={compat.compatible ? "Drag onto canvas or an edge to insert" : `${compat.code}: ${compat.reason}`}
               >
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}>
-                  <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6 }}>
+                  <div style={{ fontWeight: 600, fontSize: 12, display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
                     <span>{layer.name}</span>
                     {layer.phase === "P8" && <span className="badge" style={{ fontSize: 9 }}>P8</span>}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
                     <button
                       className="btn-ghost"
                       style={{ border: "none", padding: 2, background: "transparent" }}
@@ -251,23 +277,27 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
                         setFavorites(next);
                       }}
                       title="Toggle favorite"
+                      aria-label={`Toggle favorite for ${layer.name}`}
                     >
                       <Star size={12} fill={isFav ? "var(--warn)" : "none"} color={isFav ? "var(--warn)" : "var(--text-lo)"} />
                     </button>
                     <button
                       className="btn"
-                      style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+                      style={{ height: 22, width: 22, padding: 0, justifyContent: "center" }}
                       disabled={!compat.compatible}
                       onClick={() => onAddLayer(layer)}
-                      title={compat.compatible ? "Add to canvas" : compat.reason}
+                      title={compat.compatible ? "Insert onto canvas" : compat.reason}
+                      aria-label={compat.compatible ? `Insert ${layer.name}` : compat.reason}
                     >
-                      <Plus size={12} /> Add
+                      <Plus size={12} />
                     </button>
                   </div>
                 </div>
-                <div style={{ fontSize: 11, color: "var(--text-mid)", marginTop: 3 }}>
-                  {compat.compatible ? layer.docs.summary : <span style={{ color: "var(--error)" }}>{compat.code}: {compat.reason}</span>}
-                </div>
+                {hoveredDescId === layer.id && (
+                  <div style={{ fontSize: 11, color: "var(--text-mid)", marginTop: 4 }}>
+                    {compat.compatible ? layer.docs.summary : <span style={{ color: "var(--error)" }}>{compat.code}: {compat.reason}</span>}
+                  </div>
+                )}
               </div>
             );
           })}

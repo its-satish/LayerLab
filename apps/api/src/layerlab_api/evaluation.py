@@ -283,19 +283,40 @@ def evaluate_segmentation(
         for i in range(min(len(preds), 36))
     ]
     return {
-        "task_type": "classification",
+        "task_type": "semantic_segmentation",
         "accuracy": round(pixel_acc, 6),
         "miou": round(miou, 6),
+        "dice": round(mdice, 6),
         "macro_f1": round(mdice, 6),
         "micro_f1": round(pixel_acc, 6),
         "top5_accuracy": round(miou, 6),
         "ece": 0.0,
         "count": len(preds),
+        "class_names": [class_names[c] if c < len(class_names) else f"class_{c}" for c in range(c_num)],
         "per_class": per_class,
         "confusion_matrix": cm.tolist(),
         "bootstrap_ci": bootstrap_ci((preds == tgt_arr).reshape(-1).astype(np.int64)[:4096], np.ones(min(preds.size, 4096), dtype=np.int64), "accuracy"),
         "error_gallery": gallery,
     }
+
+
+def _box_iou_xywh(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ax0, ay0, ax1, ay1 = a[0] - a[2] / 2.0, a[1] - a[3] / 2.0, a[0] + a[2] / 2.0, a[1] + a[3] / 2.0
+    bx0, by0, bx1, by1 = b[0] - b[2] / 2.0, b[1] - b[3] / 2.0, b[0] + b[2] / 2.0, b[1] + b[3] / 2.0
+    ix0, iy0 = max(ax0, bx0), max(ay0, by0)
+    ix1, iy1 = min(ax1, bx1), min(ay1, by1)
+    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    union = max(0.0, a[2] * a[3]) + max(0.0, b[2] * b[3]) - inter
+    return inter / max(union, 1e-6)
+
+
+def _compute_ap(recalls: np.ndarray, precisions: np.ndarray) -> float:
+    mrec = np.concatenate(([0.0], recalls, [1.0]))
+    mpre = np.concatenate(([0.0], precisions, [0.0]))
+    for idx in range(mpre.size - 1, 0, -1):
+        mpre[idx - 1] = max(mpre[idx - 1], mpre[idx])
+    change = np.where(mrec[1:] != mrec[:-1])[0]
+    return float(np.sum((mrec[change + 1] - mrec[change]) * mpre[change + 1]))
 
 
 def evaluate_detection(
@@ -304,47 +325,60 @@ def evaluate_detection(
     class_names: list[str],
     items: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Compute detection box IoU / mAP@0.5 proxy across predicted grid cells vs GT boxes."""
+    """Compute detection box IoU, mAP@0.5, and mAP@0.5:0.95 (10 thresholds) per PRD §15.2 & §16.5."""
     log_arr = np.asarray(logits, dtype=np.float32)
     tgt_arr = np.asarray(targets, dtype=np.float32)
     n = len(tgt_arr)
     if n == 0 or log_arr.ndim != 4:
-        return evaluate_classification([], [], class_names, items)
-    stride_ch = 4 + max(len(class_names), 1)
+        res = evaluate_classification([], [], class_names, items)
+        res.update({"task_type": "object_detection", "map_50": 0.0, "map_50_95": 0.0, "mean_iou": 0.0})
+        return res
+    n_cls = max(len(class_names), 1)
+    stride_ch = min(log_arr.shape[1], 4 + n_cls)
+    c_end = max(stride_ch, 5)
     ious: list[float] = []
     cls_hits = 0
-    total_boxes = 0
+    total_gt_boxes = 0
+    # Collect per-image GT boxes and decoded top grid predictions
+    preds_by_cls: dict[int, list[tuple[int, float, tuple[float, float, float, float]]]] = {c: [] for c in range(n_cls)}
+    gts_by_img_cls: dict[tuple[int, int], list[tuple[float, float, float, float]]] = {}
     gallery = []
+
     for i in range(n):
         gt_boxes = tgt_arr[i]
-        # Global best-score cell from anchor 0
-        c_scores = log_arr[i, 4:min(stride_ch, log_arr.shape[1]), :, :]
-        flat_idx = int(np.argmax(c_scores.max(axis=0))) if c_scores.size else 0
+        c_scores = log_arr[i, 4:c_end, :, :] if log_arr.shape[1] > 4 else np.zeros((1, log_arr.shape[2], log_arr.shape[3]), dtype=np.float32)
         gh, gw = log_arr.shape[2], log_arr.shape[3]
+        # Softmax probability map per cell
+        exps = np.exp(c_scores - np.max(c_scores, axis=0, keepdims=True))
+        probs = exps / np.maximum(np.sum(exps, axis=0, keepdims=True), 1e-9)
+        flat_idx = int(np.argmax(np.max(probs, axis=0)))
         gy, gx = divmod(flat_idx, max(gw, 1))
+        pred_cls = int(np.argmax(probs[:, gy, gx])) % n_cls
+        pred_conf = float(probs[pred_cls, gy, gx])
         pred_cx = (gx + 1.0 / (1.0 + math.exp(-float(log_arr[i, 0, gy, gx])))) / max(gw, 1)
         pred_cy = (gy + 1.0 / (1.0 + math.exp(-float(log_arr[i, 1, gy, gx])))) / max(gh, 1)
         pred_bw = min(1.0, max(0.02, 1.0 / (1.0 + math.exp(-float(log_arr[i, 2, gy, gx])))))
         pred_bh = min(1.0, max(0.02, 1.0 / (1.0 + math.exp(-float(log_arr[i, 3, gy, gx])))))
-        pred_cls = int(np.argmax(c_scores[:, gy, gx])) if c_scores.size else 0
+        pred_box = (pred_cx, pred_cy, pred_bw, pred_bh)
+        preds_by_cls[pred_cls].append((i, pred_conf, pred_box))
+
+        # Also extract top cell for GT matching accuracy + gallery
         best_iou = 0.0
-        gt_cls = 0
+        primary_gt_cls = 0
         for b in gt_boxes:
             if b[2] <= 0 or b[3] <= 0:
                 continue
-            gt_cls = int(b[4])
-            ix0 = max(pred_cx - pred_bw / 2, float(b[0] - b[2] / 2))
-            iy0 = max(pred_cy - pred_bh / 2, float(b[1] - b[3] / 2))
-            ix1 = min(pred_cx + pred_bw / 2, float(b[0] + b[2] / 2))
-            iy1 = min(pred_cy + pred_bh / 2, float(b[1] + b[3] / 2))
-            inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
-            union = pred_bw * pred_bh + float(b[2] * b[3]) - inter
-            best_iou = max(best_iou, inter / max(union, 1e-6))
-        total_boxes += 1
+            gc = int(b[4]) % n_cls
+            primary_gt_cls = gc
+            gb = (float(b[0]), float(b[1]), float(b[2]), float(b[3]))
+            gts_by_img_cls.setdefault((i, gc), []).append(gb)
+            total_gt_boxes += 1
+            best_iou = max(best_iou, _box_iou_xywh(pred_box, gb))
+
         ious.append(best_iou)
-        if pred_cls == gt_cls:
+        if pred_cls == primary_gt_cls:
             cls_hits += 1
-        cname_t = class_names[gt_cls] if gt_cls < len(class_names) else f"cls_{gt_cls}"
+        cname_t = class_names[primary_gt_cls] if primary_gt_cls < len(class_names) else f"cls_{primary_gt_cls}"
         cname_p = class_names[pred_cls] if pred_cls < len(class_names) else f"cls_{pred_cls}"
         if i < 36:
             gallery.append({
@@ -352,25 +386,82 @@ def evaluate_detection(
                 "rel_path": (items[i] if i < len(items) else {}).get("rel_path", f"det_{i}"),
                 "true_label": cname_t,
                 "pred_label": cname_p,
-                "correct": best_iou >= 0.5 and pred_cls == gt_cls,
+                "correct": best_iou >= 0.5 and pred_cls == primary_gt_cls,
                 "confidence": round(best_iou, 4),
-                "snippet": f"IoU={best_iou:.2f}",
+                "snippet": f"IoU={best_iou:.2f} box=({pred_cx:.2f},{pred_cy:.2f},{pred_bw:.2f},{pred_bh:.2f})",
             })
-    map50 = float(np.mean([1.0 if x >= 0.5 else 0.0 for x in ious])) if ious else 0.0
+
+    thresholds = [0.5 + 0.05 * k for k in range(10)]
+    aps_by_thresh: dict[float, list[float]] = {th: [] for th in thresholds}
+    per_class: list[dict[str, Any]] = []
+    for c in range(n_cls):
+        c_preds = sorted(preds_by_cls.get(c, []), key=lambda x: x[1], reverse=True)
+        n_gt_c = sum(len(v) for (ii, cc), v in gts_by_img_cls.items() if cc == c)
+        cname = class_names[c] if c < len(class_names) else f"class_{c}"
+        if n_gt_c == 0:
+            per_class.append({"class_idx": c, "class_name": cname, "precision": 0.0, "recall": 0.0, "f1": 0.0, "ap50": 0.0, "support": 0})
+            continue
+        ap_list_c: list[float] = []
+        p50, r50 = 0.0, 0.0
+        for th in thresholds:
+            matched: dict[int, set[int]] = {}
+            tp = np.zeros(len(c_preds), dtype=np.float64)
+            fp = np.zeros(len(c_preds), dtype=np.float64)
+            for idx_p, (img_i, _conf, pbox) in enumerate(c_preds):
+                gt_list = gts_by_img_cls.get((img_i, c), [])
+                best_j, best_v = -1, 0.0
+                for j, gbox in enumerate(gt_list):
+                    if j in matched.get(img_i, set()):
+                        continue
+                    v = _box_iou_xywh(pbox, gbox)
+                    if v > best_v:
+                        best_v, best_j = v, j
+                if best_j >= 0 and best_v >= th:
+                    tp[idx_p] = 1.0
+                    matched.setdefault(img_i, set()).add(best_j)
+                else:
+                    fp[idx_p] = 1.0
+            tp_cum = np.cumsum(tp)
+            fp_cum = np.cumsum(fp)
+            recs = tp_cum / max(n_gt_c, 1)
+            precs = tp_cum / np.maximum(tp_cum + fp_cum, 1e-9)
+            ap = _compute_ap(recs, precs)
+            aps_by_thresh[th].append(ap)
+            ap_list_c.append(ap)
+            if abs(th - 0.5) < 1e-6:
+                p50 = float(precs[-1]) if precs.size else 0.0
+                r50 = float(recs[-1]) if recs.size else 0.0
+        ap50_c = ap_list_c[0] if ap_list_c else 0.0
+        f1_c = (2 * p50 * r50) / max(p50 + r50, 1e-9) if (p50 + r50) > 0 else 0.0
+        per_class.append({
+            "class_idx": c,
+            "class_name": cname,
+            "precision": round(p50, 4),
+            "recall": round(r50, 4),
+            "f1": round(f1_c, 4),
+            "ap50": round(ap50_c, 4),
+            "support": n_gt_c,
+        })
+
+    map50 = float(np.mean(aps_by_thresh[0.5])) if aps_by_thresh[0.5] else 0.0
+    all_th_means = [float(np.mean(aps_by_thresh[th])) for th in thresholds if aps_by_thresh[th]]
+    map50_95 = float(np.mean(all_th_means)) if all_th_means else 0.0
     mean_iou = float(np.mean(ious)) if ious else 0.0
-    cls_acc = cls_hits / max(total_boxes, 1)
+    cls_acc = cls_hits / max(n, 1)
     return {
-        "task_type": "classification",
+        "task_type": "object_detection",
         "accuracy": round(cls_acc, 6),
         "map_50": round(map50, 6),
+        "map_50_95": round(map50_95, 6),
         "mean_iou": round(mean_iou, 6),
-        "macro_f1": round(mean_iou, 6),
+        "macro_f1": round(map50, 6),
         "micro_f1": round(cls_acc, 6),
-        "top5_accuracy": round(map50, 6),
+        "top5_accuracy": round(map50_95, 6),
         "ece": 0.0,
         "count": n,
-        "per_class": [],
-        "confusion_matrix": [[cls_hits, max(0, total_boxes - cls_hits)], [0, 0]],
-        "bootstrap_ci": {"metric": "accuracy", "mean": round(cls_acc, 4), "ci_low": max(0.0, round(cls_acc - 0.1, 4)), "ci_high": min(1.0, round(cls_acc + 0.1, 4)), "resamples": 1000},
+        "class_names": [class_names[c] if c < len(class_names) else f"class_{c}" for c in range(n_cls)],
+        "per_class": per_class,
+        "confusion_matrix": [[cls_hits, max(0, n - cls_hits)], [0, 0]],
+        "bootstrap_ci": bootstrap_ci(np.array([1 if x >= 0.5 else 0 for x in ious], dtype=np.int64), np.ones(n, dtype=np.int64), "accuracy"),
         "error_gallery": gallery,
     }

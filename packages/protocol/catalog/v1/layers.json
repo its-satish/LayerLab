@@ -1538,6 +1538,318 @@
       "derivation_template": "AvgPool1d(k={kernel_size}, s={stride}) -> ({C_in}, {L_out})"
     },
     {
+      "id": "global_max_pool2d",
+      "name": "GlobalMaxPool2d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveMaxPool2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "flatten_out",
+          "label": "Flatten Output",
+          "type": "bool",
+          "default": true,
+          "affects_shape": true,
+          "doc": "Flatten (B,C,1,1) to (B,C)"
+        }
+      ],
+      "rule": {
+        "kind": "global_pool2d",
+        "config": {
+          "mode": "max"
+        }
+      },
+      "docs": {
+        "summary": "Global spatial max pooling over HxW",
+        "formula": "(B, C, H, W) -> (B, C)"
+      },
+      "derivation_template": "GlobalMaxPool2d: {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "global_avg_pool1d",
+      "name": "GlobalAvgPool1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveAvgPool1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "flatten_out",
+          "label": "Flatten Output",
+          "type": "bool",
+          "default": true,
+          "affects_shape": true,
+          "doc": "Flatten (B,C,1) to (B,C)"
+        }
+      ],
+      "rule": {
+        "kind": "global_pool1d",
+        "config": {
+          "mode": "avg"
+        }
+      },
+      "docs": {
+        "summary": "Global 1D average pooling across temporal length L",
+        "formula": "(B, C, L) -> (B, C)"
+      },
+      "derivation_template": "GlobalAvgPool1d: {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "global_max_pool1d",
+      "name": "GlobalMaxPool1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveMaxPool1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BD",
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "flatten_out",
+          "label": "Flatten Output",
+          "type": "bool",
+          "default": true,
+          "affects_shape": true,
+          "doc": "Flatten (B,C,1) to (B,C)"
+        }
+      ],
+      "rule": {
+        "kind": "global_pool1d",
+        "config": {
+          "mode": "max"
+        }
+      },
+      "docs": {
+        "summary": "Global 1D max pooling across temporal length L",
+        "formula": "(B, C, L) -> (B, C)"
+      },
+      "derivation_template": "GlobalMaxPool1d: {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "adaptive_avg_pool1d",
+      "name": "AdaptiveAvgPool1d",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.AdaptiveAvgPool1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Signal",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "output_size",
+          "label": "Output Length",
+          "type": "int",
+          "default": 16,
+          "min": 1,
+          "max": 4096,
+          "affects_shape": true,
+          "doc": "Target output sequence length"
+        }
+      ],
+      "rule": {
+        "kind": "adaptive_pool1d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Adaptive 1D average pool to fixed target length",
+        "formula": "(B, C, L) -> (B, C, output_size)"
+      },
+      "derivation_template": "AdaptiveAvgPool1d(L_out={output_size}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "mel_spectrogram",
+      "name": "MelSpectrogram",
+      "category": "conv",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "audio",
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Waveform",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Spectrogram",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "n_fft",
+          "label": "FFT Size",
+          "type": "int",
+          "default": 400,
+          "min": 16,
+          "max": 4096,
+          "affects_shape": true,
+          "doc": "STFT window length in samples"
+        },
+        {
+          "name": "hop_length",
+          "label": "Hop Length",
+          "type": "int",
+          "default": 160,
+          "min": 1,
+          "max": 2048,
+          "affects_shape": true,
+          "doc": "Stride between STFT frames"
+        },
+        {
+          "name": "n_mels",
+          "label": "Mel Bins",
+          "type": "int",
+          "default": 64,
+          "min": 8,
+          "max": 256,
+          "affects_shape": true,
+          "doc": "Number of mel filterbank frequency bins"
+        },
+        {
+          "name": "sample_rate",
+          "label": "Sample Rate",
+          "type": "int",
+          "default": 16000,
+          "min": 4000,
+          "max": 96000,
+          "affects_shape": false,
+          "doc": "Input waveform sample rate (Hz)"
+        }
+      ],
+      "rule": {
+        "kind": "mel_spectrogram",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Converts 1D audio waveform BCL into 2D log-mel spectrogram NCHW for Conv2d/ViT backbones.",
+        "formula": "(B, C, L) -> (B, C, n_mels, floor((L - n_fft) / hop_length) + 1)"
+      },
+      "derivation_template": "MelSpectrogram(n_mels={n_mels}, T={T_frames}): {in_shape} -> {out_shape}"
+    },
+    {
       "id": "batch_norm2d",
       "name": "BatchNorm2d",
       "category": "norm",
@@ -1585,7 +1897,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.00001,
+          "default": 1e-05,
           "affects_shape": false,
           "doc": "Numerical stability constant"
         },
@@ -1670,7 +1982,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.00001,
+          "default": 1e-05,
           "affects_shape": false,
           "doc": "Numerical stability"
         },
@@ -1750,7 +2062,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.00001,
+          "default": 1e-05,
           "affects_shape": false,
           "doc": "Stability epsilon"
         },
@@ -1825,7 +2137,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.000001,
+          "default": 1e-06,
           "affects_shape": false,
           "doc": "Stability epsilon"
         }
@@ -1902,7 +2214,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.00001,
+          "default": 1e-05,
           "affects_shape": false,
           "doc": "Stability epsilon"
         }
@@ -1965,7 +2277,7 @@
           "name": "eps",
           "label": "Epsilon",
           "type": "float",
-          "default": 0.00001,
+          "default": 1e-05,
           "affects_shape": false,
           "doc": "Stability epsilon"
         },
@@ -1990,6 +2302,219 @@
         "formula": "(B, C, H, W) -> (B, C, H, W)"
       },
       "derivation_template": "InstanceNorm2d(C={num_features}) -> {out_shape}"
+    },
+    {
+      "id": "instance_norm1d",
+      "name": "InstanceNorm1d",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "audio",
+        "text"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.InstanceNorm1d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Signal",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BCL"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Num Features",
+          "type": "int",
+          "default": 64,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Derived from upstream channel count"
+        },
+        {
+          "name": "eps",
+          "label": "Eps",
+          "type": "float",
+          "default": 1e-05,
+          "affects_shape": false,
+          "doc": "Numerical stability constant"
+        },
+        {
+          "name": "affine",
+          "label": "Affine",
+          "type": "bool",
+          "default": false,
+          "affects_shape": false,
+          "doc": "Learnable scale/shift parameters"
+        }
+      ],
+      "rule": {
+        "kind": "norm_channels",
+        "config": {
+          "rank": 3
+        }
+      },
+      "docs": {
+        "summary": "Per-sample, per-channel 1D instance normalization for audio and temporal signals.",
+        "formula": "(x - mu) / sqrt(var + eps)"
+      },
+      "derivation_template": "InstanceNorm1d(C={num_features}): shape {out_shape} preserved"
+    },
+    {
+      "id": "layer_norm2d",
+      "name": "LayerNorm2d",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_features",
+          "label": "Channels",
+          "type": "int",
+          "default": 64,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Derived from upstream spatial channels"
+        },
+        {
+          "name": "eps",
+          "label": "Eps",
+          "type": "float",
+          "default": 1e-06,
+          "affects_shape": false,
+          "doc": "Numerical stability constant"
+        },
+        {
+          "name": "affine",
+          "label": "Affine",
+          "type": "bool",
+          "default": true,
+          "affects_shape": false,
+          "doc": "Learnable channel-wise scale and bias"
+        }
+      ],
+      "rule": {
+        "kind": "norm_channels",
+        "config": {
+          "rank": 4
+        }
+      },
+      "docs": {
+        "summary": "Channels-first 2D LayerNorm over C per spatial pixel (ConvNeXt style).",
+        "formula": "(x - E[x]_C) / sqrt(Var[x]_C + eps) * gamma + beta"
+      },
+      "derivation_template": "LayerNorm2d(C={num_features}): shape {out_shape} preserved"
+    },
+    {
+      "id": "layer_scale",
+      "name": "LayerScale",
+      "category": "norm",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "dim",
+          "label": "Dim",
+          "type": "int",
+          "default": 64,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Channel or hidden width derived from input"
+        },
+        {
+          "name": "init_value",
+          "label": "Init Value",
+          "type": "float",
+          "default": 1e-06,
+          "affects_shape": false,
+          "doc": "Initial diagonal scale value gamma"
+        }
+      ],
+      "rule": {
+        "kind": "layer_scale",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Learnable per-channel residual scaling factor (ConvNeXt / CaiT).",
+        "formula": "y = gamma * x"
+      },
+      "derivation_template": "LayerScale(dim={dim}): shape {out_shape} preserved"
     },
     {
       "id": "relu",
@@ -2540,6 +3065,327 @@
       "derivation_template": "LogSoftmax: shape {in_shape} preserved -> {out_shape}"
     },
     {
+      "id": "hardswish",
+      "name": "Hardswish",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Hardswish",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "hardswish"
+        }
+      },
+      "docs": {
+        "summary": "Piecewise-linear MobileNetV3 swish approximation",
+        "formula": "x * ReLU6(x + 3) / 6"
+      },
+      "derivation_template": "Hardswish: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "hardsigmoid",
+      "name": "Hardsigmoid",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Hardsigmoid",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "hardsigmoid"
+        }
+      },
+      "docs": {
+        "summary": "Fast piecewise-linear sigmoid approximation for SE/gating",
+        "formula": "ReLU6(x + 3) / 6"
+      },
+      "derivation_template": "Hardsigmoid: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "relu6",
+      "name": "ReLU6",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ReLU6",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "relu6"
+        }
+      },
+      "docs": {
+        "summary": "Clamped ReLU capped at 6 for MobileNet/quantized robustness",
+        "formula": "min(max(0, x), 6)"
+      },
+      "derivation_template": "ReLU6: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "selu",
+      "name": "SELU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.SELU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "selu"
+        }
+      },
+      "docs": {
+        "summary": "Scaled Exponential Linear Unit for Self-Normalizing Neural Networks",
+        "formula": "scale * (max(0, x) + min(0, alpha * (exp(x) - 1)))"
+      },
+      "derivation_template": "SELU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "prelu",
+      "name": "PReLU",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.PReLU",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "num_parameters",
+          "label": "Num Params",
+          "type": "int",
+          "default": 1,
+          "min": 1,
+          "affects_shape": false,
+          "doc": "1 shared slope or per-channel slopes"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "prelu"
+        }
+      },
+      "docs": {
+        "summary": "Parametric ReLU with learnable negative slope",
+        "formula": "max(0, x) + a * min(0, x)"
+      },
+      "derivation_template": "PReLU: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
+      "id": "softplus",
+      "name": "Softplus",
+      "category": "activation",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Softplus",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "beta",
+          "label": "Beta",
+          "type": "float",
+          "default": 1.0,
+          "affects_shape": false,
+          "doc": "Sharpness parameter beta"
+        },
+        {
+          "name": "threshold",
+          "label": "Threshold",
+          "type": "float",
+          "default": 20.0,
+          "affects_shape": false,
+          "doc": "Linear regime threshold for numerical stability"
+        }
+      ],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "softplus"
+        }
+      },
+      "docs": {
+        "summary": "Smooth positive approximation to ReLU",
+        "formula": "(1 / beta) * log(1 + exp(beta * x))"
+      },
+      "derivation_template": "Softplus: shape {in_shape} preserved -> {out_shape}"
+    },
+    {
       "id": "multihead_attention",
       "name": "MultiheadAttention",
       "category": "attention",
@@ -2895,6 +3741,71 @@
         "formula": "(B, T, D) -> (B, T, D), D % heads == 0"
       },
       "derivation_template": "SDPA(D={embed_dim}, h={num_heads}) -> {out_shape}"
+    },
+    {
+      "id": "se_block",
+      "name": "Squeeze-and-Excite (SE)",
+      "category": "attention",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "channels",
+          "label": "Channels",
+          "type": "int",
+          "default": 64,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Derived from upstream spatial channel count"
+        },
+        {
+          "name": "reduction",
+          "label": "Reduction Ratio",
+          "type": "int",
+          "default": 16,
+          "min": 1,
+          "max": 64,
+          "affects_shape": false,
+          "doc": "Bottleneck channel reduction factor"
+        }
+      ],
+      "rule": {
+        "kind": "se_block",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Channel-wise Squeeze-and-Excitation attention block (SENet / MobileNetV3 / EfficientNet).",
+        "formula": "x * Sigmoid(W2(ReLU(W1(GAP(x)))))"
+      },
+      "derivation_template": "SEBlock(C={channels}, r={reduction}): {in_shape} -> {out_shape}"
     },
     {
       "id": "lstm",
@@ -3640,6 +4551,150 @@
       "derivation_template": "PrependCLS(D={embed_dim}): T -> T+1 -> {out_shape}"
     },
     {
+      "id": "rope",
+      "name": "Rotary PosEmbed (RoPE)",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Seq",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "embed_dim",
+          "label": "Embed Dim",
+          "type": "int",
+          "default": 256,
+          "min": 2,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Even hidden dimension derived from upstream"
+        },
+        {
+          "name": "max_len",
+          "label": "Max Seq Len",
+          "type": "int",
+          "default": 2048,
+          "min": 1,
+          "max": 65536,
+          "affects_shape": false,
+          "doc": "Precomputed cosine/sine cache length"
+        },
+        {
+          "name": "theta",
+          "label": "RoPE Theta",
+          "type": "float",
+          "default": 10000.0,
+          "affects_shape": false,
+          "doc": "Rotary frequency base"
+        }
+      ],
+      "rule": {
+        "kind": "rope",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Rotary Position Embedding rotating query/feature pairs by relative position.",
+        "formula": "x * cos(m*theta) + rotate_half(x) * sin(m*theta)"
+      },
+      "derivation_template": "RoPE(D={embed_dim}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "swiglu",
+      "name": "SwiGLU FFN Block",
+      "category": "linear",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "text",
+        "vision",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "BTD",
+              "BD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "BTD",
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 256,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Input/output width D derived from upstream"
+        },
+        {
+          "name": "hidden_dim",
+          "label": "Hidden Dim",
+          "type": "int",
+          "default": 512,
+          "min": 1,
+          "affects_shape": false,
+          "doc": "Intermediate gated MLP expansion width"
+        }
+      ],
+      "rule": {
+        "kind": "swiglu",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Gated SwiGLU feed-forward block used in modern LLMs (LLaMA/Mistral/Qwen).",
+        "formula": "W_down(SiLU(W_gate(x)) * W_up(x))"
+      },
+      "derivation_template": "SwiGLU({in_features}->{hidden_dim}->{in_features}): {out_shape}"
+    },
+    {
       "id": "flatten",
       "name": "Flatten",
       "category": "reshape",
@@ -4186,6 +5241,171 @@
       "derivation_template": "SpatialToSeq: ({C_in},{H_in},{W_in}) -> (B, {H_in}*{W_in}, {C_in})"
     },
     {
+      "id": "reflection_pad2d",
+      "name": "ReflectionPad2d",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ReflectionPad2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 64,
+          "affects_shape": true,
+          "doc": "Symmetric reflection border padding"
+        }
+      ],
+      "rule": {
+        "kind": "zero_pad2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Symmetric reflection padding around 2D spatial feature maps",
+        "formula": "(H, W) -> (H + 2*pad, W + 2*pad)"
+      },
+      "derivation_template": "ReflectionPad2d(pad={padding}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "replication_pad2d",
+      "name": "ReplicationPad2d",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ReplicationPad2d",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "padding",
+          "label": "Padding",
+          "type": "int",
+          "default": 1,
+          "min": 0,
+          "max": 64,
+          "affects_shape": true,
+          "doc": "Symmetric border-value replication padding"
+        }
+      ],
+      "rule": {
+        "kind": "zero_pad2d",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Edge-value replication padding around 2D spatial feature maps",
+        "formula": "(H, W) -> (H + 2*pad, W + 2*pad)"
+      },
+      "derivation_template": "ReplicationPad2d(pad={padding}): {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "channel_shuffle",
+      "name": "ChannelShuffle",
+      "category": "reshape",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.ChannelShuffle",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "NCHW"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "groups",
+          "label": "Groups",
+          "type": "int",
+          "default": 2,
+          "min": 1,
+          "max": 128,
+          "affects_shape": false,
+          "doc": "Number of channel groups to interleave (must divide C)"
+        }
+      ],
+      "rule": {
+        "kind": "channel_shuffle",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Interleaves channels across groups (ShuffleNet cross-group information flow).",
+        "formula": "(B, C, H, W) -> reshape(B, g, C/g, H, W) -> transpose(1,2) -> (B, C, H, W)"
+      },
+      "derivation_template": "ChannelShuffle(groups={groups}): {in_shape} -> {out_shape}"
+    },
+    {
       "id": "add",
       "name": "Elementwise Add",
       "category": "merge",
@@ -4487,6 +5707,169 @@
         "formula": "out = A * sigmoid(Gate)"
       },
       "derivation_template": "GatedFusion: {A} * sig({Gate}) -> {out_shape}"
+    },
+    {
+      "id": "subtract",
+      "name": "Elementwise Subtract",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Diff",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "subtract"
+        }
+      },
+      "docs": {
+        "summary": "Elementwise tensor difference (a - b) with broadcast compatibility check.",
+        "formula": "A - B"
+      },
+      "derivation_template": "Sub: {A} - {B} -> {out_shape}"
+    },
+    {
+      "id": "mean_merge",
+      "name": "Elementwise Mean",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "a",
+            "name": "A",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "b",
+            "name": "B",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Mean",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "elementwise_merge",
+        "config": {
+          "op": "mean"
+        }
+      },
+      "docs": {
+        "summary": "Elementwise branch average 0.5 * (a + b) for dual-stream fusion.",
+        "formula": "0.5 * (A + B)"
+      },
+      "derivation_template": "Mean: 0.5 * ({A} + {B}) -> {out_shape}"
+    },
+    {
+      "id": "identity_skip",
+      "name": "Identity / Pass-Through",
+      "category": "merge",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Identity",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "In",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Out",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "identity",
+        "config": {
+          "op": "identity"
+        }
+      },
+      "docs": {
+        "summary": "No-op pass-through junction for routing skip connections and probes.",
+        "formula": "y = x"
+      },
+      "derivation_template": "Identity: shape {in_shape} preserved -> {out_shape}"
     },
     {
       "id": "dropout",
@@ -4826,6 +6209,61 @@
         "formula": "y = x * mask / (1 - p) during training"
       },
       "derivation_template": "Gaussian Noise(p={p}): train-time regularization, shape {in_shape} -> {out_shape}"
+    },
+    {
+      "id": "vae_reparameterize",
+      "name": "VAE Reparameterize",
+      "category": "regularization",
+      "version": "1.0.0",
+      "phase": "P1",
+      "tasks": [
+        "vision",
+        "text",
+        "tabular",
+        "audio"
+      ],
+      "is_terminal": false,
+      "pytorch_class": "nn.Module",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Mu",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          },
+          {
+            "id": "logvar",
+            "name": "LogVar",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": true
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Latent z",
+            "layouts": [
+              "ANY"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [],
+      "rule": {
+        "kind": "vae_reparameterize",
+        "config": {}
+      },
+      "docs": {
+        "summary": "Reparameterization trick sampling z = mu + eps * exp(0.5 * logvar) for VAEs.",
+        "formula": "z = mu + eps * exp(0.5 * logvar)"
+      },
+      "derivation_template": "Reparameterize: mu={in_shape} -> z={out_shape}"
     },
     {
       "id": "head_image_classification",
@@ -5243,6 +6681,75 @@
         "formula": "(B, C, H, W) -> (B, num_classes, H, W)"
       },
       "derivation_template": "SegHead({in_channels} -> {num_classes} classes) -> (B, {num_classes}, {H_in}, {W_in})"
+    },
+    {
+      "id": "head_audio_classification",
+      "name": "Audio Classifier Head",
+      "category": "output",
+      "version": "1.0.0",
+      "phase": "P8",
+      "tasks": [
+        "audio"
+      ],
+      "is_terminal": true,
+      "pytorch_class": "nn.Linear",
+      "ports": {
+        "inputs": [
+          {
+            "id": "in",
+            "name": "Features",
+            "layouts": [
+              "BD",
+              "BCL",
+              "BTD"
+            ],
+            "optional": false
+          }
+        ],
+        "outputs": [
+          {
+            "id": "out",
+            "name": "Logits",
+            "layouts": [
+              "BD"
+            ],
+            "optional": false
+          }
+        ]
+      },
+      "params": [
+        {
+          "name": "in_features",
+          "label": "In Features",
+          "type": "int",
+          "default": 128,
+          "min": 1,
+          "derived_from": "in",
+          "affects_shape": false,
+          "doc": "Derived from upstream features or channel count"
+        },
+        {
+          "name": "num_classes",
+          "label": "Num Classes",
+          "type": "int",
+          "default": 10,
+          "min": 1,
+          "affects_shape": true,
+          "doc": "Audio clip classes"
+        }
+      ],
+      "rule": {
+        "kind": "head_classification",
+        "config": {
+          "accepts_btd": true,
+          "accepts_bcl": true
+        }
+      },
+      "docs": {
+        "summary": "Audio clip classification head (auto-pools BCL/BTD sequences to BD and classifies).",
+        "formula": "(B, D) | mean_pool(B, C, L) -> (B, num_classes)"
+      },
+      "derivation_template": "AudioHead({in_features} -> {num_classes}): {out_shape}"
     },
     {
       "id": "custom_module",

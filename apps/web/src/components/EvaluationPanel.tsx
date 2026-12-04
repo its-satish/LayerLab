@@ -75,7 +75,24 @@ export const EvaluationPanel: React.FC<EvaluationPanelProps> = ({ run, testRepor
         {/* Summary Metrics & Bootstrap CI */}
         <div style={{ padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", display: "grid", gap: 6, alignContent: "start" }}>
           <div style={{ fontWeight: 600, fontSize: 11.5 }}>Metrics & 1000-Resample Bootstrap 95% CI</div>
-          {report.task_type === "classification" ? (
+          {report.task_type === "semantic_segmentation" ? (
+            <div className="mono" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+              <div>mIoU: <strong style={{ color: "var(--success)" }}>{((report.miou ?? 0) * 100).toFixed(2)}%</strong></div>
+              <div>Dice: <strong style={{ color: "var(--cyan)" }}>{((report.dice ?? report.macro_f1 ?? 0) * 100).toFixed(2)}%</strong> · Pixel Acc: <strong>{((report.accuracy ?? 0) * 100).toFixed(1)}%</strong></div>
+              <div style={{ color: "var(--cyan)" }}>
+                95% CI ({report.bootstrap_ci.metric}): [{(report.bootstrap_ci.ci_low * 100).toFixed(1)}%, {(report.bootstrap_ci.ci_high * 100).toFixed(1)}%]
+              </div>
+            </div>
+          ) : report.task_type === "object_detection" ? (
+            <div className="mono" style={{ fontSize: 11, display: "grid", gap: 4 }}>
+              <div>mAP@0.5: <strong style={{ color: "var(--success)" }}>{((report.map_50 ?? 0) * 100).toFixed(2)}%</strong></div>
+              <div>mAP@0.5:0.95: <strong style={{ color: "var(--cyan)" }}>{((report.map_50_95 ?? 0) * 100).toFixed(2)}%</strong> · Mean IoU: <strong>{((report.mean_iou ?? 0) * 100).toFixed(1)}%</strong></div>
+              <div>Box Cls Acc: <strong>{((report.accuracy ?? 0) * 100).toFixed(1)}%</strong></div>
+              <div style={{ color: "var(--cyan)" }}>
+                95% CI ({report.bootstrap_ci.metric}): [{(report.bootstrap_ci.ci_low * 100).toFixed(1)}%, {(report.bootstrap_ci.ci_high * 100).toFixed(1)}%]
+              </div>
+            </div>
+          ) : report.task_type === "classification" ? (
             <div className="mono" style={{ fontSize: 11, display: "grid", gap: 4 }}>
               <div>Accuracy: <strong style={{ color: "var(--success)" }}>{((report.accuracy ?? 0) * 100).toFixed(2)}%</strong></div>
               <div>Macro F1: <strong>{(report.macro_f1 ?? 0).toFixed(4)}</strong> · Top-5: <strong>{((report.top5_accuracy ?? 0) * 100).toFixed(1)}%</strong></div>
@@ -95,8 +112,36 @@ export const EvaluationPanel: React.FC<EvaluationPanelProps> = ({ run, testRepor
           )}
         </div>
 
-        {/* Confusion Matrix (Classification) */}
-        {report.task_type === "classification" && report.confusion_matrix && (
+        {/* Per-Class AP (Detection) or Confusion Matrix (Classification / Segmentation) */}
+        {report.task_type === "object_detection" && report.per_class && report.per_class.length > 0 && (
+          <div style={{ padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", overflow: "auto" }}>
+            <div style={{ fontWeight: 600, fontSize: 11.5, marginBottom: 6 }}>Per-Class Detection AP@0.5</div>
+            <table className="mono" style={{ borderCollapse: "collapse", fontSize: 10.5, width: "100%" }}>
+              <thead>
+                <tr>
+                  <th style={{ textAlign: "left", padding: 3, color: "var(--text-lo)" }}>Class</th>
+                  <th style={{ textAlign: "right", padding: 3, color: "var(--text-lo)" }}>AP50</th>
+                  <th style={{ textAlign: "right", padding: 3, color: "var(--text-lo)" }}>Prec</th>
+                  <th style={{ textAlign: "right", padding: 3, color: "var(--text-lo)" }}>Rec</th>
+                  <th style={{ textAlign: "right", padding: 3, color: "var(--text-lo)" }}>GT</th>
+                </tr>
+              </thead>
+              <tbody>
+                {report.per_class.map((pc) => (
+                  <tr key={pc.class_idx}>
+                    <td style={{ padding: 3, color: "var(--text-mid)" }}>{pc.class_name}</td>
+                    <td style={{ textAlign: "right", padding: 3, color: "var(--success)" }}>{((pc.ap50 ?? 0) * 100).toFixed(1)}%</td>
+                    <td style={{ textAlign: "right", padding: 3 }}>{(pc.precision * 100).toFixed(1)}%</td>
+                    <td style={{ textAlign: "right", padding: 3 }}>{(pc.recall * 100).toFixed(1)}%</td>
+                    <td style={{ textAlign: "right", padding: 3, color: "var(--text-lo)" }}>{pc.support}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {(report.task_type === "classification" || report.task_type === "semantic_segmentation") && report.confusion_matrix && (
           <div style={{ padding: 10, borderRadius: 8, background: "var(--elevated)", border: "1px solid var(--border)", overflow: "auto" }}>
             <div style={{ fontWeight: 600, fontSize: 11.5, marginBottom: 6 }}>Confusion Matrix (rows=true, cols=pred)</div>
             <table className="mono" style={{ borderCollapse: "collapse", fontSize: 10.5, width: "100%" }}>

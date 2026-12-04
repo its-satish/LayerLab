@@ -3,9 +3,12 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
+import struct
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +69,57 @@ with torch.no_grad():
                 "probs": [],
                 "latency_ms": latency_ms,
                 "snippet": s.get("snippet", ""),
+            })
+        elif prep_cfg.task == "object_detection" and logits.ndim == 4:
+            gh, gw = logits.shape[2], logits.shape[3]
+            n_cls = max(len(class_names), 1)
+            c_end = min(logits.shape[1], 4 + n_cls)
+            if c_end > 4:
+                probs_map = torch.softmax(logits[0, 4:c_end, :, :], dim=0)
+                cell_best_vals, _ = probs_map.max(dim=0)
+                flat_idx = int(torch.argmax(cell_best_vals).item())
+                gy, gx = divmod(flat_idx, max(gw, 1))
+                probs = probs_map[:, gy, gx].cpu().tolist()
+                best_idx = int(max(range(len(probs)), key=lambda i: probs[i]))
+                pred_conf = float(probs[best_idx])
+            else:
+                gy, gx = gh // 2, gw // 2
+                probs = [1.0]
+                best_idx = 0
+                pred_conf = 1.0
+            cx = (gx + float(torch.sigmoid(logits[0, 0, gy, gx]).item())) / max(gw, 1)
+            cy = (gy + float(torch.sigmoid(logits[0, 1, gy, gx]).item())) / max(gh, 1)
+            bw = min(1.0, max(0.02, float(torch.sigmoid(logits[0, 2, gy, gx]).item())))
+            bh = min(1.0, max(0.02, float(torch.sigmoid(logits[0, 3, gy, gx]).item())))
+            best_lbl = class_names[best_idx] if best_idx < len(class_names) else f"class_{best_idx}"
+            results.append({
+                "filename": s["filename"],
+                "predicted_class": best_idx,
+                "predicted_label": best_lbl,
+                "predicted_value": best_idx,
+                "confidence": round(pred_conf, 6),
+                "probs": [round(float(p), 6) for p in probs[:10]],
+                "latency_ms": latency_ms,
+                "snippet": f"{s.get('snippet', '')} | box=({cx:.2f},{cy:.2f},{bw:.2f},{bh:.2f})",
+            })
+        elif prep_cfg.task == "semantic_segmentation" and logits.ndim == 4:
+            pred_mask = torch.argmax(logits[0], dim=0)
+            total_px = max(int(pred_mask.numel()), 1)
+            probs = [(pred_mask == c).float().sum().item() / total_px for c in range(logits.shape[1])]
+            fg_probs = probs[1:] if len(probs) > 1 else probs
+            fg_best_offset = int(max(range(len(fg_probs)), key=lambda i: fg_probs[i]))
+            best_idx = (fg_best_offset + 1) if (len(probs) > 1 and fg_probs[fg_best_offset] > 0.01) else 0
+            fg_pct = (1.0 - probs[0]) * 100.0 if len(probs) > 1 else 100.0
+            best_lbl = class_names[best_idx] if best_idx < len(class_names) else f"class_{best_idx}"
+            results.append({
+                "filename": s["filename"],
+                "predicted_class": best_idx,
+                "predicted_label": best_lbl,
+                "predicted_value": best_idx,
+                "confidence": round(float(probs[best_idx]), 6),
+                "probs": [round(float(p), 6) for p in probs[:10]],
+                "latency_ms": latency_ms,
+                "snippet": f"{s.get('snippet', '')} | fg={fg_pct:.1f}% mask={tuple(pred_mask.shape)}",
             })
         elif logits.ndim == 4:
             pooled = logits.mean(dim=(2, 3))
@@ -234,6 +288,26 @@ def run_testbench_quick_sample(
         if not file_bytes:
             raise ValueError("Image sample requires an uploaded image file.")
         return run_testbench_batch(db, run_id, [(filename, file_bytes)])
+    if modality == "audio":
+        if file_bytes:
+            fname = filename if filename.lower().endswith(".wav") else f"{filename}.wav"
+            return run_testbench_batch(db, run_id, [(fname, file_bytes)])
+        try:
+            hz = max(40.0, min(7500.0, float((text or "440").strip())))
+        except ValueError:
+            hz = 440.0
+        sr = int((ds or {}).get("preprocess", {}).get("audio_sample_rate") or 16000)
+        nframes = int((ds or {}).get("preprocess", {}).get("max_length") or 16000)
+        wbuf = io.BytesIO()
+        with wave.open(wbuf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            pcm = bytearray()
+            for t in range(nframes):
+                pcm.extend(struct.pack("<h", int(12000 * math.sin(2.0 * math.pi * hz * t / sr))))
+            wf.writeframes(bytes(pcm))
+        return run_testbench_batch(db, run_id, [(f"quick_{int(hz)}hz.wav", wbuf.getvalue())])
     if modality == "text":
         if not text:
             raise ValueError("Text sample requires non-empty text.")

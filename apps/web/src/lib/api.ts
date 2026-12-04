@@ -231,18 +231,32 @@ export interface BaselineCandidate {
   dataset_draft: DatasetDraft;
 }
 
+export type SampleDatasetKind =
+  | "vision_shapes"
+  | "text_topics"
+  | "tabular_synth"
+  | "tabular_reg_synth"
+  | "det_boxes"
+  | "seg_masks"
+  | "audio_waves";
+
 export interface EvalReport {
-  task_type: "classification" | "regression";
+  task_type: "classification" | "regression" | "semantic_segmentation" | "object_detection";
   count: number;
   accuracy?: number;
   top5_accuracy?: number;
   macro_f1?: number;
   micro_f1?: number;
   ece?: number;
+  miou?: number;
+  dice?: number;
+  map_50?: number;
+  map_50_95?: number;
+  mean_iou?: number;
   rmse?: number;
   mae?: number;
   r2?: number;
-  per_class?: Array<{ class_idx: number; class_name: string; precision: number; recall: number; f1: number; support: number }>;
+  per_class?: Array<{ class_idx: number; class_name: string; precision: number; recall: number; f1: number; iou?: number; ap50?: number; support: number }>;
   confusion_matrix?: number[][];
   class_names?: string[];
   bootstrap_ci: { metric?: string; mean: number; ci_low: number; ci_high: number; resamples: number };
@@ -748,7 +762,7 @@ export const api = {
 
   // Phase 3: Datasets, Baselines, Training, Eval, Test Bench
   listDatasets: () => req<DatasetRecord[]>("/api/datasets"),
-  createSampleDataset: (kind: "vision_shapes" | "text_topics" | "tabular_synth" | "tabular_reg_synth") =>
+  createSampleDataset: (kind: SampleDatasetKind) =>
     req<DatasetRecord>("/api/datasets/sample", { method: "POST", body: JSON.stringify({ kind }) }),
   uploadDataset: async (formData: FormData): Promise<DatasetRecord> => {
     const res = await fetch("/api/datasets/upload", { method: "POST", body: formData });

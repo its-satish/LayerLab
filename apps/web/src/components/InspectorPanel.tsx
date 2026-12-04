@@ -152,6 +152,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           graph={graph}
           taskCard={taskCard}
           selectedNodeId={node?.id ?? null}
+          onSelectNode={onSelectNode}
           codegenTarget={codegenTarget}
           pendingTrigger={pendingCopilotTrigger}
           onConsumePendingTrigger={onConsumeCopilotTrigger}

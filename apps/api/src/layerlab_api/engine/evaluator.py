@@ -250,6 +250,9 @@ def evaluate_node(
 
         if rule_kind == "identity":
             out_spec = dict(in_spec)
+            if desc["id"] == "prelu":
+                params_count = max(1, _int_param(params, "num_parameters", 1))
+                flops_count = _estimate_spatial_elements(in_spec["dims"])
 
         elif rule_kind in ("conv2d", "depthwise_conv2d"):
             if len(in_spec["dims"]) != 4:
@@ -380,13 +383,45 @@ def evaluate_node(
                 out_spec = mk_out([b, c, d_int(out_sz[0]), d_int(out_sz[1])], "NCHW")
                 flops_count = _estimate_spatial_elements(in_spec["dims"])
 
-        elif rule_kind == "global_avg_pool2d":
+        elif rule_kind in ("global_avg_pool2d", "global_pool2d"):
             if len(in_spec["dims"]) != 4:
-                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "gap_rank", "message": "GlobalAvgPool2d requires 4D NCHW input", "fixes": ["Connect a 4D NCHW tensor"]})
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "gap_rank", "message": f"{desc['name']} requires 4D NCHW input", "fixes": ["Connect a 4D NCHW tensor"]})
             else:
                 b, c, _, _ = in_spec["dims"]
                 out_spec = mk_out([b, c], "BD") if _bool_param(params, "flatten_out", True) else mk_out([b, c, d_int(1), d_int(1)], "NCHW")
                 flops_count = _estimate_spatial_elements(in_spec["dims"])
+
+        elif rule_kind == "global_pool1d":
+            if len(in_spec["dims"]) != 3:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "op1d_rank", "message": f"{desc['name']} requires 3D (B, C, L) input", "fixes": ["Connect a 3D BCL tensor"]})
+            else:
+                b, c, _ = in_spec["dims"]
+                out_spec = mk_out([b, c], "BD") if _bool_param(params, "flatten_out", True) else mk_out([b, c, d_int(1)], "BCL")
+                flops_count = _estimate_spatial_elements(in_spec["dims"])
+
+        elif rule_kind == "adaptive_pool1d":
+            if len(in_spec["dims"]) != 3:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "op1d_rank", "message": f"{desc['name']} requires 3D (B, C, L) input", "fixes": ["Connect a 3D BCL tensor"]})
+            else:
+                b, c, _ = in_spec["dims"]
+                out_sz = max(1, _int_param(params, "output_size", 16))
+                out_spec = mk_out([b, c, d_int(out_sz)], "BCL")
+                flops_count = _estimate_spatial_elements(in_spec["dims"])
+
+        elif rule_kind == "mel_spectrogram":
+            if len(in_spec["dims"]) != 3:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "mel_rank", "message": f"{desc['name']} requires 3D (B, C, L) waveform input", "fixes": ["Connect Audio Input (BCL)"]})
+            else:
+                b, c, l_dim = in_spec["dims"]
+                n_fft = max(2, _int_param(params, "n_fft", 400))
+                hop = max(1, _int_param(params, "hop_length", 160))
+                n_mels = max(1, _int_param(params, "n_mels", 64))
+                t_frames = d_add(d_floordiv(d_add(l_dim, d_int(-n_fft)), d_int(hop)), d_int(1))
+                if dim_is_positive(t_frames) is False:
+                    issues.append({"code": "SHAPE-005", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "mel_frames_positive", "message": f"Audio length {format_dim(l_dim)} < n_fft={n_fft} produces non-positive frames {format_dim(t_frames)}", "fixes": ["Decrease n_fft or connect longer audio waveform"]})
+                out_spec = mk_out([b, c, d_int(n_mels), t_frames], "NCHW")
+                tpl_vars["T_frames"] = format_dim(t_frames)
+                flops_count = (dim_as_int(c) or 1) * n_mels * (dim_as_int(t_frames) or 16) * 8
 
         elif rule_kind in ("conv1d", "pool1d", "conv_transpose1d"):
             if len(in_spec["dims"]) != 3:
@@ -745,18 +780,111 @@ def evaluate_node(
                     out_spec = mk_out(out_dims, in_spec["layout"])
                     tpl_vars.update({"A": format_shape(in_spec["dims"]), "B": format_shape(spec_b["dims"])})
 
+        elif rule_kind == "layer_scale":
+            ch_idx = 1 if in_spec["layout"] in ("NCHW", "BCL") else len(in_spec["dims"]) - 1
+            dim_val = dim_as_int(in_spec["dims"][ch_idx] if ch_idx < len(in_spec["dims"]) else in_spec["dims"][-1])
+            if dim_val is not None:
+                derived_params["dim"] = dim_val
+                if primary_port_id in upstream_owners:
+                    locked_params["dim"] = upstream_owners[primary_port_id]
+            eff_dim = dim_val if dim_val is not None else _int_param(params, "dim", 64)
+            params_count = eff_dim
+            flops_count = _estimate_spatial_elements(in_spec["dims"])
+            out_spec = dict(in_spec)
+
+        elif rule_kind == "se_block":
+            if len(in_spec["dims"]) != 4:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "se_rank", "message": f"{desc['name']} expects 4D NCHW input", "fixes": ["Connect a 4D NCHW spatial feature map"]})
+            else:
+                c_int = dim_as_int(in_spec["dims"][1])
+                if c_int is not None:
+                    derived_params["channels"] = c_int
+                    if primary_port_id in upstream_owners:
+                        locked_params["channels"] = upstream_owners[primary_port_id]
+                eff_c = c_int if c_int is not None else _int_param(params, "channels", 64)
+                red = max(1, _int_param(params, "reduction", 16))
+                hid = max(1, int(eff_c / red))
+                params_count = 2 * eff_c * hid
+                flops_count = _estimate_spatial_elements(in_spec["dims"]) + 2 * eff_c * hid
+                out_spec = dict(in_spec)
+
+        elif rule_kind == "channel_shuffle":
+            if len(in_spec["dims"]) != 4:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "shuffle_rank", "message": f"{desc['name']} requires 4D NCHW input", "fixes": ["Connect a 4D NCHW tensor"]})
+            else:
+                c_int = dim_as_int(in_spec["dims"][1])
+                groups = max(1, _int_param(params, "groups", 2))
+                if c_int is not None and c_int % groups != 0:
+                    issues.append({"code": "SHAPE-004", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "shuffle_groups", "message": f"Channels C={c_int} must be divisible by groups={groups}", "fixes": [f"Set groups dividing {c_int}"]})
+                out_spec = dict(in_spec)
+
+        elif rule_kind == "rope":
+            if len(in_spec["dims"]) != 3:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "rope_rank", "message": f"{desc['name']} expects 3D (B, T, D) sequence", "fixes": ["Connect a BTD sequence"]})
+            else:
+                d_val = dim_as_int(in_spec["dims"][2])
+                if d_val is not None:
+                    derived_params["embed_dim"] = d_val
+                    if primary_port_id in upstream_owners:
+                        locked_params["embed_dim"] = upstream_owners[primary_port_id]
+                    if d_val % 2 != 0:
+                        issues.append({"code": "SHAPE-004", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "rope_even_dim", "message": f"RoPE requires even embed_dim D={d_val}", "fixes": ["Make upstream width D even"]})
+                flops_count = _estimate_spatial_elements(in_spec["dims"]) * 4
+                out_spec = dict(in_spec)
+
+        elif rule_kind == "swiglu":
+            if len(in_spec["dims"]) < 2:
+                issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "swiglu_rank", "message": f"{desc['name']} requires rank >= 2 input", "fixes": ["Connect BD or BTD tensor"]})
+            else:
+                in_f = dim_as_int(in_spec["dims"][-1])
+                if in_f is not None:
+                    derived_params["in_features"] = in_f
+                    if primary_port_id in upstream_owners:
+                        locked_params["in_features"] = upstream_owners[primary_port_id]
+                eff_in = in_f if in_f is not None else _int_param(params, "in_features", 256)
+                hid_dim = max(1, _int_param(params, "hidden_dim", 512))
+                params_count = 3 * eff_in * hid_dim
+                tokens = (dim_as_int(in_spec["dims"][1]) or 32) if len(in_spec["dims"]) == 3 else 1
+                flops_count = 6 * eff_in * hid_dim * tokens
+                out_spec = dict(in_spec)
+
+        elif rule_kind == "vae_reparameterize":
+            logvar = inputs.get("logvar")
+            if logvar is None:
+                out_spec = dict(in_spec)
+            else:
+                bcast, _ = _broadcast_dims(in_spec["dims"], logvar["dims"])
+                if bcast is None:
+                    issues.append({"code": "SHAPE-002", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "vae_shape_match", "message": f"Mu {format_shape(in_spec['dims'])} and LogVar {format_shape(logvar['dims'])} shapes incompatible", "fixes": ["Match mu and logvar tensor dimensions"]})
+                    out_spec = dict(in_spec)
+                else:
+                    out_spec = mk_out(bcast, in_spec["layout"])
+            flops_count = _estimate_spatial_elements(in_spec["dims"]) * 3
+
         elif rule_kind == "head_classification":
             accepts_btd = bool(rule_cfg.get("accepts_btd", False))
-            if not accepts_btd and len(in_spec["dims"]) != 2:
+            accepts_bcl = bool(rule_cfg.get("accepts_bcl", False))
+            rank_ok = (
+                len(in_spec["dims"]) == 2
+                or (accepts_btd and in_spec["layout"] == "BTD" and len(in_spec["dims"]) == 3)
+                or (accepts_bcl and in_spec["layout"] == "BCL" and len(in_spec["dims"]) == 3)
+                or (accepts_btd and not accepts_bcl and len(in_spec["dims"]) == 3)
+            )
+            if not rank_ok:
                 issues.append({"code": "SHAPE-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "head_rank", "message": f"{desc['name']} expects 2D (B, D) input, got {format_shape(in_spec['dims'])}", "fixes": ["Insert GlobalAvgPool2d or Flatten before head"]})
-            in_f = dim_as_int(in_spec["dims"][-1])
+            feat_dim = in_spec["dims"][1] if (in_spec["layout"] == "BCL" and len(in_spec["dims"]) == 3) else in_spec["dims"][-1]
+            in_f = dim_as_int(feat_dim)
             if in_f is not None:
                 derived_params["in_features"] = in_f
                 if primary_port_id in upstream_owners:
                     locked_params["in_features"] = upstream_owners[primary_port_id]
             n_classes = _int_param(params, "num_classes", 10)
             if task_card:
-                if desc["id"] != task_card["required_head"]:
+                head_matches = (
+                    desc["id"] == task_card["required_head"]
+                    or (task_card["task"] == "audio_classification" and desc["id"] == "head_audio_classification")
+                )
+                if not head_matches:
                     issues.append({"code": "DATA-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "task_head_type", "message": f"Task Card requires head '{task_card['required_head']}', found '{desc['id']}'", "fixes": [f"Replace with {task_card['required_head']}"]})
                 if n_classes != task_card["num_classes"]:
                     issues.append({"code": "DATA-001", "severity": "error", "node_id": node["id"], "edge_id": None, "rule": "task_num_classes", "message": f"Head num_classes={n_classes} differs from Task Card num_classes={task_card['num_classes']}", "fixes": [f"Update num_classes to {task_card['num_classes']}"]})

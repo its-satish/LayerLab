@@ -90,7 +90,10 @@ export class CatalogIndex {
         }
       }
 
-      if (layer.is_terminal && layer.id !== taskCard.required_head) {
+      const headOk =
+        layer.id === taskCard.required_head ||
+        (taskCard.task === "audio_classification" && layer.id === "head_audio_classification");
+      if (layer.is_terminal && !headOk) {
         return {
           compatible: false,
           code: "DATA-001",

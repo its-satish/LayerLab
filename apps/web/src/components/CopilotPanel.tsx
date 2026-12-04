@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GraphDocument, TaskCard } from "@layerlab/protocol";
 import {
   api,
@@ -9,6 +9,7 @@ import {
 } from "../lib/api";
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bot,
   Check,
   FileText,
@@ -51,6 +52,7 @@ interface CopilotPanelProps {
   graph: GraphDocument;
   taskCard: TaskCard | null;
   selectedNodeId: string | null;
+  onSelectNode?: (nodeId: string) => void;
   codegenTarget: CodegenTarget;
   pendingTrigger: CopilotPresetTrigger | null;
   onConsumePendingTrigger: () => void;
@@ -97,11 +99,44 @@ function cleanLatexText(s: string): string {
   return out;
 }
 
-function renderInlineMarkdown(line: string): React.ReactNode[] {
+function renderInlineMarkdown(
+  line: string,
+  nodeLookup?: Map<string, string>,
+  onSelectNode?: (nodeId: string) => void
+): React.ReactNode[] {
   const cleaned = cleanLatexText(line);
   const parts = cleaned.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
   return parts.map((part, idx) => {
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      const token = part.slice(1, -1);
+      const matchedNodeId = nodeLookup?.get(token.trim());
+      if (matchedNodeId && onSelectNode) {
+        return (
+          <button
+            key={idx}
+            type="button"
+            className="mono"
+            onClick={() => onSelectNode(matchedNodeId)}
+            title={`Jump to block ${matchedNodeId} on canvas`}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 2,
+              background: "var(--bg)",
+              border: "1px solid var(--cyan)",
+              borderRadius: 4,
+              padding: "0 5px",
+              fontSize: "0.92em",
+              color: "var(--cyan)",
+              cursor: "pointer",
+              lineHeight: 1.35,
+            }}
+          >
+            {token}
+            <ArrowUpRight size={10} />
+          </button>
+        );
+      }
       return (
         <code
           key={idx}
@@ -115,14 +150,14 @@ function renderInlineMarkdown(line: string): React.ReactNode[] {
             color: "var(--cyan)",
           }}
         >
-          {part.slice(1, -1)}
+          {token}
         </code>
       );
     }
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return (
         <strong key={idx} style={{ color: "var(--text-hi)" }}>
-          {renderInlineMarkdown(part.slice(2, -2))}
+          {renderInlineMarkdown(part.slice(2, -2), nodeLookup, onSelectNode)}
         </strong>
       );
     }
@@ -130,7 +165,11 @@ function renderInlineMarkdown(line: string): React.ReactNode[] {
   });
 }
 
-const CopilotMarkdown: React.FC<{ text: string }> = ({ text }) => {
+const CopilotMarkdown: React.FC<{
+  text: string;
+  nodeLookup?: Map<string, string>;
+  onSelectNode?: (nodeId: string) => void;
+}> = ({ text, nodeLookup, onSelectNode }) => {
   if (!text) return <span>...</span>;
   const normalized = cleanLatexText(text);
   const segments = normalized.split(/(```[\s\S]*?```)/g);
@@ -170,7 +209,7 @@ const CopilotMarkdown: React.FC<{ text: string }> = ({ text }) => {
           blocks.push(
             <Tag key={keyPrefix} style={{ margin: 0, paddingLeft: 18, display: "grid", gap: 3 }}>
               {listItems.items.map((it, i) => (
-                <li key={i}>{renderInlineMarkdown(it)}</li>
+                <li key={i}>{renderInlineMarkdown(it, nodeLookup, onSelectNode)}</li>
               ))}
             </Tag>
           );
@@ -184,12 +223,17 @@ const CopilotMarkdown: React.FC<{ text: string }> = ({ text }) => {
             flushList(`l_${sIdx}_${lIdx}`);
             return;
           }
+          if (/^[-*_]{3,}$/.test(trimmed)) {
+            flushList(`hr_${sIdx}_${lIdx}`);
+            blocks.push(<hr key={`hr_${sIdx}_${lIdx}`} style={{ border: "none", borderTop: "1px solid var(--border-subtle)", margin: "2px 0" }} />);
+            return;
+          }
           const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
           if (hMatch) {
             flushList(`lh_${sIdx}_${lIdx}`);
             blocks.push(
               <div key={`h_${sIdx}_${lIdx}`} style={{ fontWeight: 700, fontSize: 12.5, color: "var(--text-hi)", marginTop: 2 }}>
-                {renderInlineMarkdown(hMatch[2])}
+                {renderInlineMarkdown(hMatch[2], nodeLookup, onSelectNode)}
               </div>
             );
             return;
@@ -209,7 +253,7 @@ const CopilotMarkdown: React.FC<{ text: string }> = ({ text }) => {
             return;
           }
           flushList(`lp_${sIdx}_${lIdx}`);
-          blocks.push(<div key={`p_${sIdx}_${lIdx}`}>{renderInlineMarkdown(trimmed)}</div>);
+          blocks.push(<div key={`p_${sIdx}_${lIdx}`}>{renderInlineMarkdown(trimmed, nodeLookup, onSelectNode)}</div>);
         });
         flushList(`lend_${sIdx}`);
         return <React.Fragment key={sIdx}>{blocks}</React.Fragment>;
@@ -225,6 +269,7 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
   graph,
   taskCard,
   selectedNodeId,
+  onSelectNode,
   codegenTarget,
   pendingTrigger,
   onConsumePendingTrigger,
@@ -241,6 +286,21 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
   const [patchBusyId, setPatchBusyId] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+
+  const nodeLookup = useMemo(() => {
+    const map = new Map<string, string>();
+    const labelCounts = new Map<string, number>();
+    for (const n of graph.nodes) {
+      map.set(n.id, n.id);
+      if (n.label) labelCounts.set(n.label, (labelCounts.get(n.label) ?? 0) + 1);
+    }
+    for (const n of graph.nodes) {
+      if (n.label && labelCounts.get(n.label) === 1 && !map.has(n.label)) {
+        map.set(n.label, n.id);
+      }
+    }
+    return map;
+  }, [graph.nodes]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "auto" });
@@ -477,7 +537,7 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
               </div>
             )}
 
-            <CopilotMarkdown text={turn.content} />
+            <CopilotMarkdown text={turn.content} nodeLookup={nodeLookup} onSelectNode={onSelectNode} />
 
             {turn.setupGuidance && (
               <div style={{ fontSize: 11, color: "var(--text-mid)", borderTop: "1px solid var(--border-subtle)", paddingTop: 5 }}>
@@ -545,7 +605,17 @@ export const CopilotPanel: React.FC<CopilotPanelProps> = ({
           >
             <AlertTriangle size={11} /> {showPasteBox ? "Hide Excerpt" : "Paste Snippet (Explicit Only)"}
           </button>
-          {selectedNodeId && <span className="badge mono" style={{ fontSize: 10 }}>Anchor: {selectedNodeId}</span>}
+          {selectedNodeId && (
+            <button
+              type="button"
+              className="badge mono"
+              style={{ fontSize: 10, cursor: onSelectNode ? "pointer" : "default" }}
+              onClick={() => onSelectNode?.(selectedNodeId)}
+              title={`Jump to anchor block ${selectedNodeId}`}
+            >
+              Anchor: {selectedNodeId}
+            </button>
+          )}
         </div>
 
         {showPasteBox && (

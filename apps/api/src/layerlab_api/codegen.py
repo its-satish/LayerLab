@@ -175,6 +175,133 @@ _HELPER_DEFS: dict[str, str] = {
         y = self.pool(x)
         return torch.flatten(y, 1) if self.flatten_out else y""",
 
+    "LayerLabGlobalMaxPool2d": """class LayerLabGlobalMaxPool2d(nn.Module):
+    def __init__(self, flatten_out: bool = True) -> None:
+        super().__init__()
+        self.pool = nn.AdaptiveMaxPool2d((1, 1))
+        self.flatten_out = flatten_out
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.pool(x)
+        return torch.flatten(y, 1) if self.flatten_out else y""",
+
+    "LayerLabGlobalPool1d": """class LayerLabGlobalPool1d(nn.Module):
+    def __init__(self, mode: str = "avg", flatten_out: bool = True) -> None:
+        super().__init__()
+        self.pool = nn.AdaptiveMaxPool1d(1) if mode == "max" else nn.AdaptiveAvgPool1d(1)
+        self.flatten_out = flatten_out
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.pool(x)
+        return y.squeeze(-1) if self.flatten_out else y""",
+
+    "LayerLabMelSpectrogram": """class LayerLabMelSpectrogram(nn.Module):
+    def __init__(self, n_fft: int = 400, hop_length: int = 160, n_mels: int = 64, sample_rate: int = 16000) -> None:
+        super().__init__()
+        self.n_fft = int(n_fft)
+        self.hop_length = int(hop_length)
+        self.n_mels = int(n_mels)
+        n_freqs = self.n_fft // 2 + 1
+        self.register_buffer("window", torch.hann_window(self.n_fft))
+        f_min, f_max = 0.0, float(sample_rate) / 2.0
+        mel_min = 2595.0 * torch.log10(torch.tensor(1.0 + f_min / 700.0))
+        mel_max = 2595.0 * torch.log10(torch.tensor(1.0 + f_max / 700.0))
+        mels = torch.linspace(mel_min, mel_max, self.n_mels + 2)
+        hz = 700.0 * (10.0 ** (mels / 2595.0) - 1.0)
+        freqs = torch.linspace(f_min, f_max, n_freqs)
+        fb = torch.zeros(n_freqs, self.n_mels)
+        for m in range(self.n_mels):
+            lo, mid, hi = hz[m], hz[m + 1], hz[m + 2]
+            up = (freqs - lo) / torch.clamp(mid - lo, min=1e-6)
+            dn = (hi - freqs) / torch.clamp(hi - mid, min=1e-6)
+            fb[:, m] = torch.clamp(torch.minimum(up, dn), min=0.0)
+        self.register_buffer("fb", fb)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, c, l = x.shape
+        flat = x.reshape(b * c, l)
+        win = self.window.to(device=x.device, dtype=x.dtype)
+        stft = torch.stft(flat, n_fft=self.n_fft, hop_length=self.hop_length, window=win, center=False, return_complex=True)
+        power = stft.abs().pow(2.0).transpose(1, 2)  # (B*C, T, F)
+        mel = torch.matmul(power, self.fb.to(device=x.device, dtype=x.dtype)).transpose(1, 2)  # (B*C, M, T)
+        mel = torch.log(torch.clamp(mel, min=1e-6))
+        return mel.reshape(b, c, self.n_mels, mel.size(-1))""",
+
+    "LayerLabLayerNorm2d": """class LayerLabLayerNorm2d(nn.Module):
+    def __init__(self, num_channels: int, eps: float = 1e-6, affine: bool = True) -> None:
+        super().__init__()
+        self.eps = float(eps)
+        if affine:
+            self.weight = nn.Parameter(torch.ones(num_channels))
+            self.bias = nn.Parameter(torch.zeros(num_channels))
+        else:
+            self.register_parameter("weight", None)
+            self.register_parameter("bias", None)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        mean = x.mean(dim=1, keepdim=True)
+        var = (x - mean).pow(2).mean(dim=1, keepdim=True)
+        y = (x - mean) / torch.sqrt(var + self.eps)
+        if self.weight is not None and self.bias is not None:
+            y = y * self.weight.view(1, -1, 1, 1) + self.bias.view(1, -1, 1, 1)
+        return y""",
+
+    "LayerLabLayerScale": """class LayerLabLayerScale(nn.Module):
+    def __init__(self, dim: int, init_value: float = 1e-6, channel_first: bool = False) -> None:
+        super().__init__()
+        self.gamma = nn.Parameter(torch.full((dim,), float(init_value)))
+        self.channel_first = channel_first
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if x.ndim == 4:
+            return x * self.gamma.view(1, -1, 1, 1)
+        if x.ndim == 3 and self.channel_first:
+            return x * self.gamma.view(1, -1, 1)
+        return x * self.gamma""",
+
+    "LayerLabSEBlock": """class LayerLabSEBlock(nn.Module):
+    def __init__(self, channels: int, reduction: int = 16) -> None:
+        super().__init__()
+        hidden = max(1, int(channels) // max(1, int(reduction)))
+        self.fc1 = nn.Linear(channels, hidden, bias=False)
+        self.fc2 = nn.Linear(hidden, channels, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        w = x.mean(dim=(2, 3))
+        w = torch.sigmoid(self.fc2(torch.relu(self.fc1(w))))
+        return x * w.unsqueeze(-1).unsqueeze(-1)""",
+
+    "LayerLabRoPE": """class LayerLabRoPE(nn.Module):
+    def __init__(self, embed_dim: int, max_len: int = 2048, theta: float = 10000.0) -> None:
+        super().__init__()
+        half = max(embed_dim // 2, 1)
+        inv = 1.0 / (float(theta) ** (torch.arange(0, half, dtype=torch.float32) * 2.0 / max(embed_dim, 2)))
+        pos = torch.arange(max_len, dtype=torch.float32)
+        freqs = torch.outer(pos, inv)
+        self.register_buffer("cos_cached", torch.cos(freqs))
+        self.register_buffer("sin_cached", torch.sin(freqs))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        t = x.size(1)
+        cos = self.cos_cached[:t].to(device=x.device, dtype=x.dtype).unsqueeze(0)
+        sin = self.sin_cached[:t].to(device=x.device, dtype=x.dtype).unsqueeze(0)
+        x_even = x[..., 0::2]
+        x_odd = x[..., 1::2]
+        out = torch.empty_like(x)
+        out[..., 0::2] = x_even * cos - x_odd * sin
+        out[..., 1::2] = x_even * sin + x_odd * cos
+        return out""",
+
+    "LayerLabSwiGLU": """class LayerLabSwiGLU(nn.Module):
+    def __init__(self, in_features: int, hidden_dim: int = 512) -> None:
+        super().__init__()
+        self.w_gate = nn.Linear(in_features, hidden_dim, bias=False)
+        self.w_up = nn.Linear(in_features, hidden_dim, bias=False)
+        self.w_down = nn.Linear(hidden_dim, in_features, bias=False)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.w_down(torch.nn.functional.silu(self.w_gate(x)) * self.w_up(x))""",
+
     "LayerLabMultiheadAttention": """class LayerLabMultiheadAttention(nn.Module):
     def __init__(self, embed_dim: int, num_heads: int, dropout: float = 0.0, bias: bool = True, causal: bool = False) -> None:
         super().__init__()
@@ -284,6 +411,31 @@ _HELPER_DEFS: dict[str, str] = {
     "LayerLabMultiply": """class LayerLabMultiply(nn.Module):
     def forward(self, a: torch.Tensor, b: torch.Tensor | None = None) -> torch.Tensor:
         return a if b is None else a * b""",
+
+    "LayerLabSubtract": """class LayerLabSubtract(nn.Module):
+    def forward(self, a: torch.Tensor, b: torch.Tensor | None = None) -> torch.Tensor:
+        return a if b is None else a - b""",
+
+    "LayerLabMeanMerge": """class LayerLabMeanMerge(nn.Module):
+    def forward(self, a: torch.Tensor, b: torch.Tensor | None = None) -> torch.Tensor:
+        return a if b is None else 0.5 * (a + b)""",
+
+    "LayerLabVAEReparameterize": """class LayerLabVAEReparameterize(nn.Module):
+    def forward(self, mu: torch.Tensor, logvar: torch.Tensor | None = None) -> torch.Tensor:
+        if logvar is None or not self.training:
+            return mu
+        std = torch.exp(0.5 * logvar)
+        return mu + torch.randn_like(std) * std""",
+
+    "LayerLabAudioClassifierHead": """class LayerLabAudioClassifierHead(nn.Module):
+    def __init__(self, in_features: int, num_classes: int, pool_axis: int = 2) -> None:
+        super().__init__()
+        self.pool_axis = pool_axis
+        self.fc = nn.Linear(in_features, num_classes)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        pooled = x.mean(dim=self.pool_axis) if x.ndim == 3 else x
+        return self.fc(pooled)""",
 
     "LayerLabGatedFusion": """class LayerLabGatedFusion(nn.Module):
     def forward(self, a: torch.Tensor, b: torch.Tensor | None = None) -> torch.Tensor:
@@ -528,6 +680,24 @@ def _emit_init_expr(
             )
         return base_expr, False
 
+    if cid == "layer_scale":
+        in_layout = ((entry["in_bindings"][0].get("spec") or {}).get("layout", "ANY")) if entry["in_bindings"] else "ANY"
+        helpers_needed.add("LayerLabLayerScale")
+        ls_expr = (
+            f"LayerLabLayerScale(dim={int(p.get('dim', 64))}, init_value={float(p.get('init_value', 1e-6))}, "
+            f"channel_first={in_layout in ('NCHW', 'BCL')})"
+        )
+        return ls_expr, False
+
+    if cid == "head_audio_classification":
+        in_layout = ((entry["in_bindings"][0].get("spec") or {}).get("layout", "BD")) if entry["in_bindings"] else "BD"
+        helpers_needed.add("LayerLabAudioClassifierHead")
+        pool_ax = 2 if in_layout == "BCL" else 1
+        return (
+            f"LayerLabAudioClassifierHead({int(p.get('in_features', 128))}, {int(p.get('num_classes', 10))}, pool_axis={pool_ax})",
+            False,
+        )
+
     if cid == "custom_module":
         helpers_needed.add("LayerLabOpaqueModule")
         op_name = str(p.get("op_name", "OpaqueOp"))
@@ -612,6 +782,23 @@ def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) 
     if cid == "global_avg_pool2d":
         helpers_needed.add("LayerLabGlobalAvgPool2d")
         return f"LayerLabGlobalAvgPool2d(flatten_out={bool(p.get('flatten_out', True))})"
+    if cid == "global_max_pool2d":
+        helpers_needed.add("LayerLabGlobalMaxPool2d")
+        return f"LayerLabGlobalMaxPool2d(flatten_out={bool(p.get('flatten_out', True))})"
+    if cid in ("global_avg_pool1d", "global_max_pool1d"):
+        helpers_needed.add("LayerLabGlobalPool1d")
+        mode = "max" if "max" in cid else "avg"
+        return f"LayerLabGlobalPool1d(mode={mode!r}, flatten_out={bool(p.get('flatten_out', True))})"
+    if cid == "adaptive_avg_pool1d":
+        return f"nn.AdaptiveAvgPool1d({int(p.get('output_size', 16))})"
+    if cid == "mel_spectrogram":
+        helpers_needed.add("LayerLabMelSpectrogram")
+        return (
+            f"LayerLabMelSpectrogram(n_fft={int(p.get('n_fft', 400))}, "
+            f"hop_length={int(p.get('hop_length', 160))}, "
+            f"n_mels={int(p.get('n_mels', 64))}, "
+            f"sample_rate={int(p.get('sample_rate', 16000))})"
+        )
     if cid == "max_pool1d":
         return f"nn.MaxPool1d(kernel_size={int(p.get('kernel_size', 2))}, stride={int(p.get('stride', 2))}, padding={int(p.get('padding', 0))}, ceil_mode={bool(p.get('ceil_mode', False))})"
     if cid == "avg_pool1d":
@@ -628,8 +815,25 @@ def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) 
         return f"nn.GroupNorm({int(p.get('num_groups', 8))}, {int(p.get('num_channels', 64))}, eps={float(p.get('eps', 1e-5))}, affine={bool(p.get('affine', True))})"
     if cid == "instance_norm2d":
         return f"nn.InstanceNorm2d({int(p.get('num_features', 64))}, affine={bool(p.get('affine', False))})"
+    if cid == "instance_norm1d":
+        return f"nn.InstanceNorm1d({int(p.get('num_features', 64))}, eps={float(p.get('eps', 1e-5))}, affine={bool(p.get('affine', False))})"
+    if cid == "layer_norm2d":
+        helpers_needed.add("LayerLabLayerNorm2d")
+        return f"LayerLabLayerNorm2d({int(p.get('num_features', 64))}, eps={float(p.get('eps', 1e-6))}, affine={bool(p.get('affine', True))})"
     if cid == "relu":
         return "nn.ReLU(inplace=False)"
+    if cid == "relu6":
+        return "nn.ReLU6(inplace=False)"
+    if cid == "hardswish":
+        return "nn.Hardswish()"
+    if cid == "hardsigmoid":
+        return "nn.Hardsigmoid()"
+    if cid == "selu":
+        return "nn.SELU(inplace=False)"
+    if cid == "prelu":
+        return f"nn.PReLU(num_parameters={int(p.get('num_parameters', 1))})"
+    if cid == "softplus":
+        return f"nn.Softplus(beta={float(p.get('beta', 1.0))}, threshold={float(p.get('threshold', 20.0))})"
     if cid == "gelu":
         approx = str(p.get("approximate", "none"))
         return f"nn.GELU(approximate={approx!r})"
@@ -656,6 +860,15 @@ def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) 
             f"hidden_size={int(p.get('hidden_size', 256))}, num_layers={int(p.get('num_layers', 1))}, "
             f"bidirectional={bool(p.get('bidirectional', False))}, dropout={float(p.get('dropout', 0.0))})"
         )
+    if cid == "se_block":
+        helpers_needed.add("LayerLabSEBlock")
+        return f"LayerLabSEBlock(channels={int(p.get('channels', 64))}, reduction={int(p.get('reduction', 16))})"
+    if cid == "rope":
+        helpers_needed.add("LayerLabRoPE")
+        return f"LayerLabRoPE(embed_dim={int(p.get('embed_dim', 256))}, max_len={int(p.get('max_len', 2048))}, theta={float(p.get('theta', 10000.0))})"
+    if cid == "swiglu":
+        helpers_needed.add("LayerLabSwiGLU")
+        return f"LayerLabSwiGLU(in_features={int(p.get('in_features', 256))}, hidden_dim={int(p.get('hidden_dim', 512))})"
     if cid == "bilinear":
         return f"nn.Bilinear({int(p.get('in1_features', 64))}, {int(p.get('in2_features', 64))}, {int(p.get('out_features', 64))}, bias={bool(p.get('bias', True))})"
     if cid == "embedding":
@@ -694,6 +907,12 @@ def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) 
         return f"nn.Upsample(scale_factor={float(p.get('scale_factor', 2))}, mode={mode!r})"
     if cid == "zero_pad2d":
         return f"nn.ZeroPad2d(padding={int(p.get('padding', 1))})"
+    if cid == "reflection_pad2d":
+        return f"nn.ReflectionPad2d(padding={int(p.get('padding', 1))})"
+    if cid == "replication_pad2d":
+        return f"nn.ReplicationPad2d(padding={int(p.get('padding', 1))})"
+    if cid == "channel_shuffle":
+        return f"nn.ChannelShuffle(groups={int(p.get('groups', 2))})"
     if cid == "pixel_shuffle":
         return f"nn.PixelShuffle(upscale_factor={int(p.get('upscale_factor', 2))})"
     if cid == "view_sequence":
@@ -702,9 +921,20 @@ def _emit_base_init_expr(cid: str, p: dict[str, Any], helpers_needed: set[str]) 
     if cid in ("add", "residual_add"):
         helpers_needed.add("LayerLabAdd")
         return "LayerLabAdd()"
+    if cid == "subtract":
+        helpers_needed.add("LayerLabSubtract")
+        return "LayerLabSubtract()"
+    if cid == "mean_merge":
+        helpers_needed.add("LayerLabMeanMerge")
+        return "LayerLabMeanMerge()"
+    if cid == "identity_skip":
+        return "nn.Identity()"
     if cid == "multiply":
         helpers_needed.add("LayerLabMultiply")
         return "LayerLabMultiply()"
+    if cid == "vae_reparameterize":
+        helpers_needed.add("LayerLabVAEReparameterize")
+        return "LayerLabVAEReparameterize()"
     if cid == "gated_fusion":
         helpers_needed.add("LayerLabGatedFusion")
         return "LayerLabGatedFusion()"
@@ -750,6 +980,10 @@ def _emit_forward_args(entry: dict[str, Any]) -> str:
         main_v = next((b["source_var"] for b in bindings if b["port"] == "main"), bindings[0]["source_var"])
         skip_v = next((b["source_var"] for b in bindings if b["port"] == "skip"), bindings[1]["source_var"])
         return f"{main_v}, {skip_v}"
+    if cid == "vae_reparameterize":
+        mu_v = next((b["source_var"] for b in bindings if b["port"] == "in"), bindings[0]["source_var"])
+        lv_v = next((b["source_var"] for b in bindings if b["port"] == "logvar"), bindings[1]["source_var"])
+        return f"{mu_v}, {lv_v}"
     if cid in ("multihead_attention", "self_attention", "cross_attention", "flash_attention"):
         q_v = next((b["source_var"] for b in bindings if b["port"] == "query"), bindings[0]["source_var"])
         kv_v = next((b["source_var"] for b in bindings if b["port"] == "key_value"), bindings[1]["source_var"])
@@ -986,6 +1220,10 @@ def emit_preprocess_module(
     mean_tuple = tuple(float(v) for v in (cc.get("mean") or (0.485, 0.456, 0.406)))
     std_tuple = tuple(float(v) for v in (cc.get("std") or (0.229, 0.224, 0.225)))
     max_length = int(cc.get("max_length") or (sample_inputs[0][1][1] if modality == "text" and len(sample_inputs[0][1]) >= 2 else 64))
+    audio_sample_rate = int(cc.get("audio_sample_rate") or 16000)
+    n_fft = int(cc.get("n_fft") or 400)
+    hop_length = int(cc.get("hop_length") or 160)
+    n_mels = int(cc.get("n_mels") or 64)
     token_to_id = dict(cc.get("token_to_id") or {"<pad>": 0, "<unk>": 1})
     class_names = list(cc.get("class_names") or (dataset_draft or {}).get("class_names") or [f"class_{i}" for i in range(num_classes)])
     feature_names = list(cc.get("feature_names") or [])
@@ -1016,6 +1254,10 @@ class PreprocessConfig:
     mean: tuple[float, ...] = {mean_tuple!r}
     std: tuple[float, ...] = {std_tuple!r}
     max_length: int = {max_length}
+    audio_sample_rate: int = {audio_sample_rate}
+    n_fft: int = {n_fft}
+    hop_length: int = {hop_length}
+    n_mels: int = {n_mels}
     vocab_size: int = {vocab_hint}
     token_to_id: dict[str, int] = field(default_factory=lambda: {token_to_id!r})
     feature_names: tuple[str, ...] = {tuple(feature_names)!r}

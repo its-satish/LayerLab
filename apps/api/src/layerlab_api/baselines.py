@@ -22,6 +22,11 @@ _BASELINE_RATIONALES: dict[str, str] = {
     "tabular_resmlp": "Highway skip-connected Residual MLP for structured features.",
     "tabular_regressor": "ELU MLP continuous regressor predicting scalar targets.",
     "tabular_gated_fusion": "Dual-branch sigmoid-gated MLP for nonlinear feature interactions.",
+    "seg_conv_transpose": "Encoder-decoder Conv2d + ConvTranspose2d trained with CE + Dice for pixel segmentation.",
+    "pixel_shuffle_sr": "Sub-pixel PixelShuffle segmentation decoder preserving high-frequency boundaries.",
+    "detection_head_cnn": "Multi-stride Conv2d backbone with dense anchor box predictor trained with CIoU + CE.",
+    "audio_mel_cnn": "Log-Mel Spectrogram front-end + 2D ConvNet + Audio Classifier Head (P8 end-to-end).",
+    "audio_conv1d": "1D temporal ConvNet operating directly on raw audio waveforms.",
 }
 
 
@@ -52,7 +57,7 @@ def suggest_baselines(
         "time_series_regression": ["tabular_regressor", "tabular_mlp"],
         "semantic_segmentation": ["seg_conv_transpose", "pixel_shuffle_sr"],
         "object_detection": ["detection_head_cnn"],
-        "audio_classification": ["audio_conv1d"],
+        "audio_classification": ["audio_mel_cnn", "audio_conv1d"],
         "multimodal_classification": ["tabular_gated_fusion", "vgg_lite"],
     }.get(target_task, [])
 
